@@ -44,8 +44,14 @@ install: build
 	sleep 2; pgrep -x FocusGuard >/dev/null || open "$(DEST)"
 	# Replacing the app makes macOS drop its Focus filter from the index, and
 	# until the installed copy is registered again macOS answers "no Focus"
-	# to it. Registering only takes once the new copy is running.
-	sleep 2
+	# to it. Registering only takes once the new copy is running, and macOS
+	# can take several seconds to restart the copy it keeps alive. So this
+	# waits for the process, registers, and registers once more: a session
+	# carried over the install holds out two minutes for the right answer.
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do pgrep -x FocusGuard >/dev/null && break; sleep 1; done
+	sleep 3
+	-perl -e 'alarm 15; exec @ARGV' $(LSREGISTER) -f "$(DEST)" 2>/dev/null
+	sleep 8
 	-perl -e 'alarm 15; exec @ARGV' $(LSREGISTER) -f "$(DEST)" 2>/dev/null
 
 uninstall:

@@ -3,14 +3,21 @@ import FocusGuardCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Posts written while X is blocked. They are kept in a file on this Mac and
-/// never sent from here: posting means opening X's own compose page with the
-/// text filled in, which is only offered once X is reachable again.
+/// Which drafts the window is showing.
+enum DraftKind: String {
+    case x, mail
+}
+
+/// Posts and emails written while X and Gmail are blocked. They are kept in a
+/// file on this Mac and never sent from here: sending means opening the
+/// site's own compose page with the draft filled in, which is only offered
+/// once the site is reachable again. The email half is in `MailDrafts.swift`.
 @MainActor
 final class DraftsModel: ObservableObject {
     static let shared = DraftsModel()
 
-    @Published private(set) var book: DraftBook
+    @Published var book: DraftBook
+    @Published var kind: DraftKind = .x
     /// The draft most recently deleted, so one click can bring it back.
     @Published private(set) var lastDeleted: TweetDraft?
     /// True when the window was opened because X just became reachable.
@@ -19,13 +26,21 @@ final class DraftsModel: ObservableObject {
     @Published private(set) var importResult: String?
     /// How adding each posted draft's images to X's box is going or went.
     @Published private(set) var attaching: [String: ComposeAttacher.State] = [:]
-    private let attacher = ComposeAttacher()
+    let attacher = ComposeAttacher()
+
+    /// The email most recently deleted, and what to say under each email
+    /// that has been opened in Gmail.
+    @Published var lastDeletedMail: MailDraft?
+    @Published var mailNotes: [String: [DraftNote]] = [:]
+    var mailProgress: [String: (text: ComposeAttacher.State?, files: ComposeAttacher.State?)] = [:]
 
     private init() {
         book = DraftStore.load(from: Paths.drafts)
     }
 
     var count: Int { book.drafts.count }
+    var mailCount: Int { book.mail.count }
+    var total: Int { count + mailCount }
 
     func save(text: String, images: [String], replacing id: String?) -> Bool {
         guard book.save(text: text, images: images, replacing: id, now: Date()) != nil else { return false }
@@ -109,10 +124,13 @@ final class DraftsModel: ObservableObject {
         var inUse = book.imagesInUse
         inUse.formUnion(lastDeleted?.images ?? [])
         inUse.formUnion(ComposerModel.shared.images)
+        inUse.formUnion(book.attachmentsInUse)
+        inUse.formUnion(lastDeletedMail?.attachments ?? [])
+        inUse.formUnion(MailComposerModel.shared.attachments)
         DraftMedia.removeUnused(keeping: inUse)
     }
 
-    private func persist() {
+    func persist() {
         do {
             try DraftStore.save(book, to: Paths.drafts)
         } catch {
@@ -131,6 +149,38 @@ struct DraftsView: View {
     private var reviewFirst: Bool { model.reviewing && !blocked && model.count > 0 && composer.editing == nil }
 
     var body: some View {
+        VStack(spacing: 0) {
+            Picker("Drafts for", selection: $model.kind) {
+                Text(model.count == 0 ? "X" : "X (\(model.count))").tag(DraftKind.x)
+                Text(model.mailCount == 0 ? "Gmail" : "Gmail (\(model.mailCount))").tag(DraftKind.mail)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 280)
+            .padding(.vertical, 10)
+            Divider()
+            if model.kind == .mail {
+                MailDraftsView()
+            } else {
+                posts
+            }
+        }
+        .frame(minWidth: 540, minHeight: 500)
+        .onAppear {
+            model.tidyMedia()
+            if !model.reviewing, model.kind == .x { composer.textView?.window?.makeFirstResponder(composer.textView) }
+        }
+        .confirmationDialog(
+            "Import people from your browser history?", isPresented: $confirmingImport, titleVisibility: .visible
+        ) {
+            Button("Import") { model.importPeople() }
+            Button("Not Now", role: .cancel) {}
+        } message: {
+            Text("Focus Guard reads the address and title of X profile pages in the history of Chrome and browsers built on it, on this Mac, to learn names and handles. Nothing else is read and nothing leaves the Mac.")
+        }
+    }
+
+    private var posts: some View {
         VStack(spacing: 0) {
             banner
             Divider()
@@ -154,19 +204,6 @@ struct DraftsView: View {
                 }
                 .padding(20)
             }
-        }
-        .frame(minWidth: 540, minHeight: 500)
-        .onAppear {
-            model.tidyMedia()
-            if !model.reviewing { composer.textView?.window?.makeFirstResponder(composer.textView) }
-        }
-        .confirmationDialog(
-            "Import people from your browser history?", isPresented: $confirmingImport, titleVisibility: .visible
-        ) {
-            Button("Import") { model.importPeople() }
-            Button("Not Now", role: .cancel) {}
-        } message: {
-            Text("Focus Guard reads the address and title of X profile pages in the history of Chrome and browsers built on it, on this Mac, to learn names and handles. Nothing else is read and nothing leaves the Mac.")
         }
     }
 

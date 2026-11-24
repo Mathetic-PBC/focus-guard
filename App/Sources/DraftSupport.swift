@@ -3,8 +3,8 @@ import FocusGuardCore
 import SQLite3
 import UniformTypeIdentifiers
 
-/// Image files attached to drafts. Each is copied into the drafts' own folder
-/// when attached, so a draft doesn't break when the original is moved.
+/// Files attached to drafts. Each is copied into the drafts' own folder when
+/// attached, so a draft doesn't break when the original is moved.
 enum DraftMedia {
     /// The formats X takes as they are. Anything else is saved as PNG.
     private static let kept: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
@@ -52,12 +52,45 @@ enum DraftMedia {
         (try? FileManager.default.attributesOfItem(atPath: url(for: name).path))?[.size] as? Int ?? 0
     }
 
-    /// Deletes image files that no draft points at any more.
+    /// Copies a file to be attached to an email. It keeps its name, in a
+    /// folder of its own, because the name travels with the message.
+    static func storeAttachment(fileAt source: URL) -> String? {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: source.path, isDirectory: &isFolder), !isFolder.boolValue
+        else { return nil }
+        let folder = UUID().uuidString
+        let path = "\(folder)/\(source.lastPathComponent)"
+        do {
+            try FileManager.default.createDirectory(
+                at: Paths.media.appendingPathComponent(folder, isDirectory: true), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: source, to: url(for: path))
+            return path
+        } catch {
+            Log.write("drafts: could not copy attachment: \(error)")
+            try? FileManager.default.removeItem(at: Paths.media.appendingPathComponent(folder, isDirectory: true))
+            return nil
+        }
+    }
+
+    /// The name a stored file is shown and sent under.
+    static func displayName(of name: String) -> String {
+        (name as NSString).lastPathComponent
+    }
+
+    /// Deletes files that no draft points at any more. An email's attachment
+    /// is kept by the folder it sits in.
     static func removeUnused(keeping inUse: Set<String>) {
         guard let files = try? FileManager.default.contentsOfDirectory(atPath: Paths.media.path) else { return }
-        for file in files where !inUse.contains(file) {
+        let kept = Set(inUse.map { ($0 as NSString).pathComponents.first ?? $0 })
+        for file in files where !kept.contains(file) {
             try? FileManager.default.removeItem(at: url(for: file))
         }
+    }
+
+    @discardableResult
+    static func copy(text: String, to pasteboard: NSPasteboard) -> Bool {
+        pasteboard.clearContents()
+        return pasteboard.setString(text, forType: .string)
     }
 
     /// Puts the files on a pasteboard the way Finder's Copy does, which is
@@ -95,20 +128,22 @@ enum DraftMedia {
     }
 }
 
-/// Adds a draft's images to X's post box after the compose page is opened,
-/// by telling the browser to paste. See `ComposeAttach` for why and how.
+/// Adds what the address couldn't carry to a compose page after it is
+/// opened, by telling the browser to paste: a post's images into X's box, an
+/// email's attachments into Gmail's message. See `ComposeAttach`.
 @MainActor
 final class ComposeAttacher {
     enum State: Equatable {
         case working
-        /// The page shows every image.
+        /// The page shows everything that was pasted.
         case attached
-        /// The page shows this many of them.
+        /// The page shows this much of it.
         case partial(Int)
-        /// Pasted, in a browser that doesn't let the page be checked.
+        /// Pasted, and the page couldn't be checked: the browser doesn't
+        /// allow it, or the site's page isn't known well enough to trust.
         case pasted
-        /// Nothing was pasted, or it didn't take. The images are on the
-        /// clipboard for the person to paste.
+        /// Nothing was pasted, or it didn't take. It is on the clipboard for
+        /// the person to paste.
         case manual
     }
 
@@ -116,51 +151,67 @@ final class ComposeAttacher {
     // scripts that watch tabs during a session.
     private let runner = ScriptRunner()
 
-    /// `clipboard` is the pasteboard's change count right after the images
-    /// were copied. If something else is copied while the page loads, pasting
-    /// would put that into the box, so nothing is pasted.
-    func attach(count: Int, to address: URL, clipboard: Int, update: @escaping (State) -> Void) {
+    /// `clipboard` is the pasteboard's change count right after the files or
+    /// text were copied. If something else is copied while the page loads,
+    /// pasting would put that into the box, so nothing is pasted. `count` is
+    /// how much the page should gain, in the units the site counts in.
+    func attach(
+        count: Int, to address: URL, clipboard: Int, site: ComposeAttach.Site = .x,
+        update: @escaping (State) -> Void
+    ) {
+        let name = site.name
         guard let app = NSWorkspace.shared.urlForApplication(toOpen: address),
               let bundleID = Bundle(url: app)?.bundleIdentifier,
               Browsers.readable[bundleID] == .chromium
         else {
-            Log.write("drafts: images left on the clipboard; this browser can't be told to paste")
+            Log.write("drafts: left on the clipboard for \(name); this browser can't be told to paste")
             return update(.manual)
         }
         update(.working)
-        let locate = ComposeAttach.locateScript(bundleID: bundleID, address: address.absoluteString)
+        let locate = ComposeAttach.locateScript(bundleID: bundleID, address: address.absoluteString, site: site)
         runner.run(locate) { [runner] result in
             guard case .success(let output) = result, let target = ComposeAttach.parseLocate(output) else {
                 if case .failure(let error) = result {
-                    Log.write("drafts: could not reach the compose page: \(error.code) \(error.message)")
+                    Log.write("drafts: could not reach \(name)'s compose page: \(error.code) \(error.message)")
                 } else {
-                    Log.write("drafts: the compose page didn't turn up; images left on the clipboard")
+                    Log.write("drafts: \(name)'s compose page didn't turn up; left on the clipboard")
                 }
                 return update(.manual)
             }
+            if !site.countTrusted {
+                // Until this site's page has been seen to be read rightly,
+                // what was found is written down so it can be.
+                Log.write("drafts: \(name) page found; looking \(target.canLook ? "allowed" : "not allowed"), box \(target.boxFound ? "seen" : "not seen"), count \(target.alreadyAttached)")
+            }
             guard NSPasteboard.general.changeCount == clipboard else {
-                Log.write("drafts: the clipboard changed while X loaded; nothing pasted")
+                Log.write("drafts: the clipboard changed while \(name) loaded; nothing pasted")
                 return update(.manual)
             }
-            runner.run(ComposeAttach.pasteScript(bundleID: bundleID, target: target, expecting: count)) { result in
+            let paste = ComposeAttach.pasteScript(bundleID: bundleID, target: target, expecting: count, site: site)
+            runner.run(paste) { result in
                 guard case .success(let output) = result else {
                     if case .failure(let error) = result {
-                        Log.write("drafts: paste into X failed: \(error.code) \(error.message)")
+                        Log.write("drafts: paste into \(name) failed: \(error.code) \(error.message)")
                     }
                     return update(.manual)
                 }
                 switch ComposeAttach.parsePaste(output, target: target) {
                 case .attached(let added) where added >= count:
-                    Log.write("drafts: X shows \(added) image(s) added")
+                    Log.write("drafts: \(name) shows \(added) added")
                     update(.attached)
+                case .attached(let added) where !site.countTrusted:
+                    // The count may be looking in the wrong place, so a low
+                    // one isn't taken to mean the paste failed.
+                    Log.write("drafts: pasted into \(name); the page shows \(added) of \(count) by a count not yet confirmed")
+                    update(.pasted)
                 case .attached(0):
-                    Log.write("drafts: pasted, but X shows no image")
+                    Log.write("drafts: pasted, but \(name) shows nothing added")
                     update(.manual)
                 case .attached(let added):
-                    Log.write("drafts: X shows \(added) of \(count) image(s)")
+                    Log.write("drafts: \(name) shows \(added) of \(count)")
                     update(.partial(added))
                 case .pasted:
-                    Log.write("drafts: pasted \(count) image(s) into X, unchecked")
+                    Log.write("drafts: pasted into \(name), unchecked")
                     update(.pasted)
                 }
             }

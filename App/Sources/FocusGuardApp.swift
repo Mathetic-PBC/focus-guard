@@ -7,12 +7,23 @@ struct FocusGuardApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        MenuBarExtra {
+        MenuBarExtra(isInserted: .constant(!Headless.on)) {
             MenuContent()
         } label: {
             MenuLabel()
         }
     }
+}
+
+/// A scripted test run that must not be seen: no menu bar item, and windows
+/// that are drawn for snapshots without being put on any screen. Only a debug
+/// build can be run this way.
+enum Headless {
+    #if DEBUG
+    static let on = ProcessInfo.processInfo.environment["FOCUSGUARD_HEADLESS"] == "1"
+    #else
+    static let on = false
+    #endif
 }
 
 @MainActor
@@ -67,15 +78,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let session = SessionController.shared
-        // When a session that kept X out of reach ends, anything drafted in
-        // the meantime is put in front of the person to post or delete.
-        session.onXUnblocked = {
-            guard DraftsModel.shared.count > 0 else { return }
-            AppDelegate.showDrafts(reviewing: true)
+        // When a session that kept X or Gmail out of reach ends, anything
+        // drafted in the meantime is put in front of the person to send on
+        // or delete. With drafts for both, the kind written last leads.
+        session.onUnblocked = { x, gmail in
+            let book = DraftsModel.shared.book
+            let post = x ? book.drafts.first?.createdAt : nil
+            let mail = gmail ? book.mail.first?.createdAt : nil
+            guard post != nil || mail != nil else { return }
+            let kind: DraftKind = (mail ?? .distantPast) > (post ?? .distantPast) ? .mail : .x
+            AppDelegate.showDrafts(reviewing: true, kind: kind)
         }
         session.start()
 
-        // The page a blocked X tab is sent to links here, as focusguard://drafts.
+        // The page a blocked X or Gmail tab is sent to links here, as
+        // focusguard://drafts and focusguard://drafts/mail.
         // SwiftUI installs its own handler for links while the app starts and
         // has no window to give this one to, so ours goes in after it.
         DispatchQueue.main.async {
@@ -147,7 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         lastLinkOpened = Date()
-        if url.host == "drafts" { AppDelegate.showDrafts(reviewing: false) }
+        if url.host == "drafts" {
+            AppDelegate.showDrafts(reviewing: false, kind: url.path == "/mail" ? .mail : .x)
+        }
     }
 
     /// Opening the app again from Finder shows its settings. macOS sends the
@@ -177,18 +196,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
-    static func showDrafts(reviewing: Bool) {
+    /// `kind` chooses between the drafts for X and for Gmail. Nil leaves the
+    /// window on whichever it last showed.
+    static func showDrafts(reviewing: Bool, kind: DraftKind? = nil) {
         DraftsModel.shared.reviewing = reviewing
+        if let kind { DraftsModel.shared.kind = kind }
         if draftsWindow == nil {
             let root = DraftsView().environmentObject(SessionController.shared)
             let window = NSWindow(contentViewController: NSHostingController(rootView: root))
-            window.title = "Drafts for X"
+            window.title = "Drafts"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.setContentSize(NSSize(width: 580, height: 620))
             window.isReleasedWhenClosed = false
             window.center()
             window.setFrameAutosaveName("FocusGuardDrafts")
             draftsWindow = window
+        }
+        if Headless.on {
+            // Far outside every screen and fully transparent. It is ordered
+            // in only so that its views lay themselves out and draw.
+            draftsWindow?.alphaValue = 0
+            draftsWindow?.ignoresMouseEvents = true
+            draftsWindow?.setFrame(NSRect(x: -30000, y: -30000, width: 600, height: 900), display: true)
+            draftsWindow?.orderBack(nil)
+            return
         }
         NSApp.activate(ignoringOtherApps: true)
         draftsWindow?.makeKeyAndOrderFront(nil)
@@ -206,6 +237,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.center()
             window.setFrameAutosaveName("FocusGuardSettings")
             settingsWindow = window
+        }
+        if Headless.on {
+            settingsWindow?.alphaValue = 0
+            settingsWindow?.ignoresMouseEvents = true
+            settingsWindow?.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+            settingsWindow?.orderBack(nil)
+            return
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
@@ -285,7 +323,7 @@ struct MenuContent: View {
             Button("Stay Focused") { session.cancelCooldown() }
         }
         Divider()
-        Button(drafts.count == 0 ? "Drafts for X…" : "Drafts for X… (\(drafts.count))") {
+        Button(drafts.total == 0 ? "Drafts…" : "Drafts… (\(drafts.total))") {
             AppDelegate.showDrafts(reviewing: false)
         }
         Button("Settings…") { AppDelegate.showSettings() }

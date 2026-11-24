@@ -48,6 +48,11 @@ final class SessionController: ObservableObject {
     private var quietPolls = 0
     private let startedAt = Date()
     private static let startupGrace: TimeInterval = 20
+    /// The grace for a copy that hasn't yet been told a Focus is on. After an
+    /// install macOS answers "no Focus" until it has indexed the new copy's
+    /// filter, which has taken the better part of a minute.
+    private static let blindGrace: TimeInterval = 120
+    private var sawFocusSinceStart = false
 
     private init() {
         config = ConfigStore.load(from: Paths.config)
@@ -64,9 +69,14 @@ final class SessionController: ObservableObject {
         state.profileID.flatMap(config.profile)?.sitePolicy.blocks("https://x.com/home") ?? false
     }
 
-    /// Called when a session that blocked X ends, or gives way to one that
-    /// doesn't.
-    var onXUnblocked: (() -> Void)?
+    /// The same for Gmail, and for emails written in that time.
+    var isGmailBlocked: Bool {
+        state.profileID.flatMap(config.profile)?.sitePolicy.blocks("https://mail.google.com/mail/") ?? false
+    }
+
+    /// Called when a session that blocked X or Gmail ends, or gives way to
+    /// one that doesn't, with which of the two came back into reach.
+    var onUnblocked: ((_ x: Bool, _ gmail: Bool) -> Void)?
 
     var activeProfile: Profile? { state.profileID.flatMap(config.profile) }
 
@@ -185,10 +195,18 @@ final class SessionController: ObservableObject {
             quietPolls += 1
             if machine.state != .idle, quietPolls < 2 { return }
             // Nor is it believed in the app's first seconds, when a session
-            // carried over from before is most exposed to a wrong answer.
-            if machine.state != .idle, Date().timeIntervalSince(startedAt) < Self.startupGrace { return }
+            // carried over from before is most exposed to a wrong answer, and
+            // for longer while macOS has yet to report any Focus to this
+            // copy. A Focus really switched off while the app was restarting
+            // starts its cool-down that much later, which shortens nothing.
+            let grace = sawFocusSinceStart ? Self.startupGrace : Self.blindGrace
+            if machine.state != .idle, Date().timeIntervalSince(startedAt) < grace {
+                if quietPolls == 2 { Log.write("focus: \"none\" just after starting, with a session carried over; not acted on yet") }
+                return
+            }
         } else {
             quietPolls = 0
+            sawFocusSinceStart = true
         }
         if !machine.hasObserved || machine.observed != profile {
             Log.write("focus: poll -> \(profile ?? "none")")
@@ -235,10 +253,11 @@ final class SessionController: ObservableObject {
         }
         for effect in effects { apply(effect) }
         if machine.state != state {
-            let wasBlocked = isXBlocked
+            let wasBlocked = (x: isXBlocked, gmail: isGmailBlocked)
             state = machine.state
             now = Date()
-            if wasBlocked, !isXBlocked { onXUnblocked?() }
+            let freed = (x: wasBlocked.x && !isXBlocked, gmail: wasBlocked.gmail && !isGmailBlocked)
+            if freed.x || freed.gmail { onUnblocked?(freed.x, freed.gmail) }
         }
         if machine.state != before || !effects.isEmpty || event != .tick { save() }
     }
@@ -353,10 +372,17 @@ enum DebugHook {
                         controller.debugDragPanel(
                             by: NSSize(width: parts[0], height: parts[1]), onButton: command.hasPrefix("panel-press:"))
                     }
-                } else if command.hasPrefix("compose-") || command.hasPrefix("people-") {
+                } else if command.hasPrefix("compose-") || command.hasPrefix("people-") || command.hasPrefix("mail-") {
                     DraftsDebug.run(command)
                 } else if command == "drafts" {
                     AppDelegate.showDrafts(reviewing: false)
+                } else if command == "drafts-x" {
+                    AppDelegate.showDrafts(reviewing: false, kind: .x)
+                } else if command == "drafts-review" {
+                    // As the window opens when a session ends.
+                    controller.onUnblocked?(true, true)
+                } else if command == "drafts-mail" {
+                    AppDelegate.showDrafts(reviewing: false, kind: .mail)
                 }
             }
         }

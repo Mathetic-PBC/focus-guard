@@ -15,9 +15,9 @@ switching that Focus off take two minutes instead of one click.
 - **Quitting** the app doesn't end a session. macOS restarts it, and a
   restart during a countdown begins the countdown again.
 
-- **Posts to X can still be written.** While X is blocked, a drafts window
-  takes the text, with tags, and keeps it on the Mac. When the session ends
-  the drafts come up to be posted or deleted.
+- **Posts to X and emails can still be written.** While X or Gmail is
+  blocked, a drafts window takes the post or the email and keeps it on the
+  Mac. When the session ends the drafts come up to be sent on or deleted.
 
 The repository ships no rules. On first run the app asks you to make a
 profile, fill in its lists, and connect it to a Focus.
@@ -120,6 +120,33 @@ clipboard for you to paste. The draft stays until you mark it posted. Focus
 Guard never presses Post, sends nothing to X itself, and holds no X
 credentials.
 
+**Drafts for Gmail.** The same window has a Gmail side, and the page a
+blocked Gmail tab is sent to links to it. An email has recipients, a subject,
+plain text and any number of attached files, which are copied into the drafts
+folder under their own names. Recipients are separated by commas, and an
+address written to before is offered again as it is typed, by the start of
+the address, of its domain, or of a word of the name. Cc, Bcc and From are a
+click away. From takes the Gmail address of an account the browser is signed
+in to, for a browser signed in to several, and is remembered from one email
+to the next.
+
+Open in Gmail is disabled for as long as the rules in force block
+mail.google.com. It opens Gmail's own compose page with recipients, subject
+and text filled in, in the account named in From. Gmail keeps what it is
+handed as a draft of its own, and nothing is sent until Send is pressed
+there. The address that carries all this can be about 8,000 characters long
+before Google's servers refuse it, which is an email of roughly 900 words. A
+longer one is opened without its text, and the text is pasted into the
+message instead. Attachments are pasted the same way, after the text. Both
+use the paste described above for X, with the same limits: Chrome and
+browsers built on it only, and elsewhere the text or the files wait on the
+clipboard, with **Copy Text** and **Copy Attachments** to put them back
+there. Gmail shows a pasted image inside the message, not as an attachment.
+Whether a paste arrived is reported only when the page shows it. Gmail's page
+gives its parts no stable names to check by, so a paste the app can't see is
+reported as made and unconfirmed, never as failed. Focus Guard never presses
+Send, sends nothing to Gmail itself, and holds no Google credentials.
+
 **Apps.** An app on a block list is asked to quit when the session starts and
 each time it is opened. One opened during a session is forced if it doesn't
 go. One that was already open is hidden instead, since it may be waiting on a
@@ -187,6 +214,12 @@ a folder of its own, so it can't touch the installed copy's rules or session.
           "com.mathetic.FocusGuard.debug", "on:My Profile", $(), true)'
 
 The commands are `on:<profile name>`, `off`, `stay` and `end`.
+
+With `FOCUSGUARD_HEADLESS=1` as well, a debug build shows nothing at all: no
+menu bar item, and windows that are laid out and drawn without appearing on
+any screen. `snapshot-drafts:<path>` then writes a picture of the drafts
+window to a file, which is how the drafts screens are checked without getting
+in the way of whoever is using the Mac.
 
 ## License
 

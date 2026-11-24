@@ -51,6 +51,55 @@ enum DraftsDebug {
             Log.write("debug: text=\(composer.text.debugDescription) images=\(composer.images.count) offered=\(composer.suggestions.map(\.handle)) selected=\(composer.selected) unmatched=\(composer.unmatched ?? "-")")
         case "people-import":
             DraftsModel.shared.importPeople()
+        case "mail-set":
+            // "mail-set:subject=Hello"
+            let pair = argument.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            guard pair.count == 2 else { return }
+            let mail = MailComposerModel.shared
+            let value = pair[1].replacingOccurrences(of: "\\n", with: "\n")
+            switch pair[0] {
+            case "to": mail.to = value
+            case "cc": mail.cc = value; mail.showMore = true
+            case "bcc": mail.bcc = value; mail.showMore = true
+            case "from": mail.account = value; mail.showMore = true
+            case "subject": mail.subject = value
+            case "body": mail.body = value
+            default: Log.write("debug: unknown field \(pair[0])")
+            }
+        case "mail-typing":
+            // Stands in for the caret being in a field, which a window that
+            // was never made key can't have.
+            let fields: [String: MailComposerModel.Field] = ["to": .to, "cc": .cc, "bcc": .bcc]
+            MailComposerModel.shared.debugFocus = fields[argument]
+        case "mail-accept":
+            let mail = MailComposerModel.shared
+            guard let field = mail.debugFocus, let person = mail.suggestions(for: field).first else {
+                return Log.write("debug: nobody offered")
+            }
+            mail.accept(person, in: field)
+        case "mail-attach":
+            MailComposerModel.shared.add(files: [URL(fileURLWithPath: argument)])
+        case "mail-save":
+            MailComposerModel.shared.save()
+        case "mail-edit-first":
+            if let message = DraftsModel.shared.book.mail.first { MailComposerModel.shared.load(message) }
+        case "mail-delete-first":
+            if let message = DraftsModel.shared.book.mail.first { DraftsModel.shared.deleteMail(message.id) }
+        case "mail-undo":
+            DraftsModel.shared.undoDeleteMail()
+        case "mail-address-first":
+            // What Open in Gmail would open, without opening it.
+            if let message = DraftsModel.shared.book.mail.first, let handover = MailText.handover(for: message) {
+                Log.write("debug: address \(handover.url.absoluteString) left-out=\(handover.bodyLeftOut)")
+            }
+        case "mail-show":
+            // "mail-show:text=pasted,files=attached" draws the first draft as
+            // it looks after being opened in Gmail with that outcome.
+            DraftsModel.shared.debugShow(argument)
+        case "mail-state":
+            let mail = MailComposerModel.shared
+            let offered = mail.debugFocus.map { mail.suggestions(for: $0).map(\.address) } ?? []
+            Log.write("debug: to=\(mail.to.debugDescription) cc=\(mail.cc.debugDescription) subject=\(mail.subject.debugDescription) body=\(mail.body.count) attachments=\(mail.attachments.map(DraftMedia.displayName)) offered=\(offered) notice=\(mail.notice ?? "-") saved=\(DraftsModel.shared.book.mail.count) known=\(DraftsModel.shared.book.correspondents.count)")
         default:
             Log.write("debug: unknown \(command)")
         }

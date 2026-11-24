@@ -36,7 +36,7 @@ targets:
           - CFBundleURLName: com.mathetic.FocusGuard
             CFBundleURLSchemes: [$(FOCUSGUARD_URL_SCHEME)]
         LSApplicationCategoryType: public.app-category.productivity
-        NSAppleEventsUsageDescription: Focus Guard reads which pages your browser is showing so it can replace the ones you blocked while a Focus is on, and pastes a draft's images into X's post box when you post it.
+        NSAppleEventsUsageDescription: Focus Guard reads which pages your browser is showing so it can replace the ones you blocked while a Focus is on, and pastes what a draft carries into X's post box or Gmail's message when you send it on.
         NSHumanReadableCopyright: Copyright © 2026 Mathetic PBC
     entitlements:
       path: App/FocusGuard.entitlements

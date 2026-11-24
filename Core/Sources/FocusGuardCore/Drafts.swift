@@ -64,14 +64,27 @@ public struct DraftBook: Codable, Equatable, Sendable {
     /// asked who exists while it is blocked, so this is built on the Mac: from
     /// tags typed in earlier drafts, and from an import the person asks for.
     public private(set) var people: [Person]
+    /// Emails waiting for Gmail, newest first. See `Mail.swift`.
+    public internal(set) var mail: [MailDraft]
+    /// Addresses written to before, offered while a recipient is typed.
+    public internal(set) var correspondents: [Correspondent]
+    /// The Gmail account the last email draft was written from, offered as
+    /// the starting point for the next.
+    public internal(set) var mailAccount: String?
 
-    public init(drafts: [TweetDraft] = [], people: [Person] = []) {
+    public init(
+        drafts: [TweetDraft] = [], people: [Person] = [], mail: [MailDraft] = [],
+        correspondents: [Correspondent] = [], mailAccount: String? = nil
+    ) {
         self.drafts = drafts
         self.people = people
+        self.mail = mail
+        self.correspondents = correspondents
+        self.mailAccount = mailAccount
     }
 
     private enum CodingKeys: String, CodingKey {
-        case drafts, people, handles
+        case drafts, people, handles, mail, correspondents, mailAccount
     }
 
     public init(from decoder: Decoder) throws {
@@ -84,12 +97,18 @@ public struct DraftBook: Codable, Equatable, Sendable {
             let handles = try values.decodeIfPresent([String].self, forKey: .handles) ?? []
             people = handles.map { Person(handle: $0) }
         }
+        mail = try values.decodeIfPresent([MailDraft].self, forKey: .mail) ?? []
+        correspondents = try values.decodeIfPresent([Correspondent].self, forKey: .correspondents) ?? []
+        mailAccount = try values.decodeIfPresent(String.self, forKey: .mailAccount)
     }
 
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(drafts, forKey: .drafts)
         try values.encode(people, forKey: .people)
+        try values.encode(mail, forKey: .mail)
+        try values.encode(correspondents, forKey: .correspondents)
+        try values.encodeIfPresent(mailAccount, forKey: .mailAccount)
     }
 
     /// Adds a draft, or replaces the one with `id`. Returns nil, and changes
