@@ -70,3 +70,11 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## Hosts taken off
+
+`Tools/refresh-adult-hosts.sh` removes two short sets of names from what
+upstream lists: mainstream sites, in case upstream ever lists one by mistake,
+and sites of written erotica (literotica.com, asstr.org, sexstories.com,
+storiesonline.net, lushstories.com, bdsmlibrary.com, nifty.org), because
+Focus Guard's adult rules allow text and block pictures and video.

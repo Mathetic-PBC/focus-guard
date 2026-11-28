@@ -22,6 +22,12 @@ netflix.com linkedin.com medium.com substack.com archive.org bing.com
 duckduckgo.com t.co redd.it twitch.tv pinterest.com tiktok.com whatsapp.com
 telegram.org microsoft.com stackoverflow.com"
 
+# Sites of written erotica. The rules allow words and block pictures and
+# video, so these come off a list that upstream draws more widely. Their
+# cam and media hosts stay on it.
+KEEP="$KEEP literotica.com forum.literotica.com tags.literotica.com asstr.org
+sexstories.com storiesonline.net lushstories.com bdsmlibrary.com nifty.org"
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -63,9 +69,9 @@ if [ "$count" -lt "$MINIMUM" ]; then
 fi
 
 if [ -s "$WORK/removed" ]; then
-    echo "Removed mainstream hosts that upstream listed: $(tr '\n' ' ' < "$WORK/removed")"
+    echo "Removed hosts that are kept off this list: $(tr '\n' ' ' < "$WORK/removed")"
 else
-    echo "Upstream listed none of the mainstream hosts kept off this list."
+    echo "Upstream listed none of the hosts kept off this list."
 fi
 
 cp "$WORK/hosts" "$OUT.partial"

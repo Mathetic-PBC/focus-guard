@@ -23,6 +23,8 @@ targets:
           copyFiles:
             destination: wrapper
             subpath: Contents/Library/LaunchAgents
+      - path: App/Resources/adult-hosts.txt
+        buildPhase: resources
     dependencies:
       - package: FocusGuardCore
     info:
@@ -36,7 +38,10 @@ targets:
           - CFBundleURLName: com.mathetic.FocusGuard
             CFBundleURLSchemes: [$(FOCUSGUARD_URL_SCHEME)]
         LSApplicationCategoryType: public.app-category.productivity
-        NSAppleEventsUsageDescription: Focus Guard reads which pages your browser is showing so it can replace the ones you blocked while a Focus is on, and pastes what a draft carries into X's post box or Gmail's message when you send it on.
+        # The classifier is a model served on this Mac, over plain HTTP.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSAppleEventsUsageDescription: Focus Guard reads which pages your browser is showing so it can replace the ones you blocked while a Focus is on, and pastes what a draft carries into X's post box or Gmail's message when you send it on. When you ask a friend to unlock a category, it sends that request through Messages.
         NSHumanReadableCopyright: Copyright © 2026 Mathetic PBC
     entitlements:
       path: App/FocusGuard.entitlements

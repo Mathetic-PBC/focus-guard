@@ -15,6 +15,14 @@ switching that Focus off take two minutes instead of one click.
 - **Quitting** the app doesn't end a session. macOS restarts it, and a
   restart during a countdown begins the countdown again.
 
+- **Limits hold all day, Focus or not.** Sites and apps go into four
+  categories (Social, Entertainment, Games, Adult), each with a daily limit,
+  times of day it is blocked, and a number of passes a week. A pass is booked
+  hours ahead or unlocked by a friend's text. A change that loosens a rule
+  takes a day to apply.
+- **A session can be locked.** Started inside one of its profile's lock
+  windows, a session can't be ended until the lock runs out.
+
 - **Posts to X and emails can still be written.** While X or Gmail is
   blocked, a drafts window takes the post or the email and keeps it on the
   Mac. When the session ends the drafts come up to be sent on or deleted.
@@ -51,6 +59,28 @@ A shield appears in the menu bar and the settings window opens.
    password once.
 
 Rules can't be edited while a session is running.
+
+### Limits, passes and friends
+
+These are separate from profiles and need no Focus. In the settings window:
+
+1. **Put sites and apps into a category.** Each thing you add is an item with
+   a name: "Netflix", "X feed". An item can carry a limit and blocked times of
+   its own, and can stand outside the categories under **Other**. A path works
+   as it does in a profile, so an item made of `x.com/home`, `x.com/explore`
+   and `x.com/search` with a 15-minute limit closes the feed and leaves
+   messages and posting open.
+2. **Set the category's daily limit and blocked times.** A limit of zero
+   means blocked unless a pass is active. A category's limit can't be below
+   the limit of something in it.
+3. **Set its passes**: how many a week, how much notice a booked one needs,
+   and whether a friend can unlock it.
+4. **Add friends** under Friends, by phone number. Reading their reply needs
+   Full Disk Access, the same permission Import People uses.
+5. **Switch on Adult** if you want it. It has no limit to set: once on it is
+   blocked unless a pass is active.
+
+To lock a profile's sessions, add a lock window on the profile's page.
 
 ### Keeping the Focus itself on during the countdown
 
@@ -163,6 +193,73 @@ it comes to the front, and is left running.
 force. It has three states (idle, active, cooling down) and no way from active
 to idle that doesn't pass through cooling down.
 
+**Lock windows.** A profile can have windows such as 8:00 to 10:00 with a
+lock of four hours. A session that starts while one is open is locked until
+its start plus that length. Switching the Focus off during the lock starts no
+countdown: Focus Guard switches it back on, through the same shortcuts that
+hold it during a countdown, and End Session does nothing. When the lock runs
+out the ordinary rules are back, so a Focus that is off by then gets its
+countdown. The end of the lock is saved as a time, and a restart keeps it.
+Focus Guard never switches a Focus on by itself.
+
+**Limits.** Time counts for an item while one of its pages is the front tab
+of the front browser window, or one of its apps is in front, with the screen
+awake and unlocked. It doesn't pause for lack of input, because watching has
+none. A category's time is the sum over its items, and the count starts again
+at local midnight. When an item's limit, its category's limit or a blocked
+time applies, the item is blocked the way a profile's rules are: tabs go to
+the page that says why ("X feed: 15 of 15 min used today"), apps are quit,
+and whole hosts are refused inside other apps. During a Focus session a page
+or app is blocked if either the profile or a limit says so. Because limits
+are always on, browsers that can't report their tabs are closed whenever any
+site is under a limit, and the system proxy setting described above can be in
+force at any time of day.
+
+**Passes.** A pass opens one category for a stretch of time: its limits, its
+blocked times and, for Adult, the classifier. It never lifts a Focus
+session's rules, and an item outside the categories has none. Each category
+has a number of passes a week, counted Monday to Sunday by when a pass
+starts. There are two ways to use one, and neither can be decided on the spot
+by the person it is for:
+
+- **Booked ahead.** The start has to be at least the category's notice away
+  (eight hours unless changed) and no later than the end of tomorrow, the
+  length at most an hour unless changed, and one booked pass a day in each
+  category. Booking uses the pass. Cancelling before it starts gives it back.
+- **A friend's yes.** Focus Guard texts a friend from Messages: "Alex wants
+  Entertainment unlocked for 2 hours and says he's with you. Reply YES if
+  that's true." It then reads the Mac's own Messages database, and unlocks
+  only for a reply of "yes" from that friend's number, received after the
+  request and within fifteen minutes of it. The request carries no link and
+  no code, since anything sent from this Mac also sits in its own Sent
+  messages. A pass is used only when the friend says yes. Your own numbers
+  can't be added as friends.
+
+**Tighten now, loosen later.** Every change to limits, passes, friends and
+lock windows is judged before it is made. One that makes blocking stricter
+applies at once. One that loosens it waits 24 hours: raising a limit,
+removing or shortening a blocked time, removing a site or app, deleting a
+lock window, adding a friend, shortening the notice, lengthening a pass,
+switching Adult off. Raising the passes a week waits seven days. Changing a
+blocked time or a lock window is an add and a remove, so the stricter of the
+two holds for the day in between. A change that is waiting is listed with
+its time left and can be called off.
+
+**Adult.** While the category is on and no pass has it open, three things
+apply. Tabs on a host from a bundled list of known adult domains are blocked;
+the list is `App/Resources/adult-hosts.txt`, refreshed with `make blocklist`,
+and its source and license are recorded beside it. Reddit pages and search
+results on Google, Bing and DuckDuckGo are judged by a model running on this
+Mac through Ollama, from text alone: the subreddit's name, the post's title,
+the search query and whether it is an image or video search. The model is
+told that seeking sexual images or video is not allowed and that written
+erotica, sex education, health, relationships, news and discussion are, in
+wording that can be changed in settings. A page is blocked only when the
+model says block with a confidence at or above the bar, 85 unless changed.
+Every verdict is logged. If the model stops answering, Reddit and search
+results are closed until it is back, and the menu bar icon shows a warning.
+Nothing is ever judged from an image or a screenshot.
+
 **Staying alive.** The app registers itself as a background item, so macOS
 starts it at login and restarts it within a second if it is killed. The session
 is saved to disk on every change.
@@ -189,16 +286,27 @@ is saved to disk on every change.
   own auto-config address, Focus Guard doesn't replace it, and the block
   inside other apps isn't in force on that service.
 - **It can be removed.** Deleting the filter in System Settings, or unloading
-  the background item from Terminal, ends blocking with no countdown. The aim
-  is to make stopping a deliberate act, not an impossible one.
+  the background item from Terminal, ends blocking with no countdown. The
+  same goes for the limits: the files they are kept in can be edited by hand.
+  The aim is to make stopping a deliberate act, not an impossible one.
+- **Limits cover what you list.** Apart from the adult list, nothing is
+  blocked that hasn't been put into a category. A site's time is counted only
+  in a browser Focus Guard can read.
+- **The adult rules are not a filter for images.** They block known hosts
+  and judge names and queries. A page that is neither is not looked at.
+- **A friend's yes is only as good as the friend.** Nothing stops a second
+  number of your own from being added, beyond the day it takes.
 - **A Focus ending on a schedule is treated like one switched off by hand.**
   The countdown runs after it.
 
 ## Files
 
-Rules, session state, drafts and a log live in
-`~/Library/Application Support/FocusGuard/`. The log records each Focus
-change, each session, and each page and app blocked.
+Rules, session state, limits, drafts and a log live in
+`~/Library/Application Support/FocusGuard/`. `vice.json` holds the limits,
+passes settings and friends; `vice-state.json` holds the time used today,
+passes, and changes that are waiting. The log records each Focus change,
+each session, each page and app blocked, each change to a limit, and each
+verdict of the classifier.
 
 ## Development
 
@@ -206,6 +314,7 @@ change, each session, and each page and app blocked.
     make debug    # debug build in build/
     make install  # release build into /Applications
     make uninstall
+    make blocklist  # fetch the adult-domain list again
 
 Debug builds listen for a distributed notification that stands in for macOS
 switching a Focus, so a session can be driven from a script. Release builds
@@ -224,6 +333,16 @@ session running in the installed copy.
           "com.mathetic.FocusGuard.debug", "on:My Profile", $(), true)'
 
 The commands are `on:<profile name>`, `off`, `stay` and `end`.
+
+With `FOCUSGUARD_DRY=1` a debug build decides everything and touches
+nothing: no browser is read or redirected and no app is closed, and what
+would have been done is logged. The limits are driven the same way as
+sessions. `tab:<address>` judges an address as a front tab would be,
+`limits-edit:<json>` makes one change (the JSON is the form changes are saved
+in), `limits-dump` logs what is blocked, `pass-book:<category>|<minutes from
+now>|<length>` books a pass, and `settings-pane:<name>` chooses the pane a
+snapshot shows. A debug build never sends a text and reads no Messages
+database but the one `FOCUSGUARD_CHATDB` names.
 
 With `FOCUSGUARD_HEADLESS=1` as well, a debug build shows nothing at all: no
 menu bar item, and windows that are laid out and drawn without appearing on
