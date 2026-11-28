@@ -474,6 +474,9 @@ enum DebugHook {
                     controller.debugRead(String(command.dropFirst(4)))
                 } else if command.hasPrefix("limits-") || command.hasPrefix("pass-") || command.hasPrefix("friend-") {
                     ViceDebug.run(command)
+                } else if command.hasPrefix("settings-") {
+                    // "settings-pane:passes" and the like, to snapshot each pane.
+                    AppDelegate.debugSettings(command)
                 } else if command == "drafts" {
                     AppDelegate.showDrafts(reviewing: false)
                 } else if command == "drafts-x" {

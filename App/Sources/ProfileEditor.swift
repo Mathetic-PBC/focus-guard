@@ -39,9 +39,16 @@ struct ProfileEditor: View {
 
             holdSection
 
+            LockWindowsSection(profile: profile, disabled: locked)
+
             Section {
                 Button("Delete Profile…", role: .destructive) { confirmingDelete = true }
-                    .disabled(locked)
+                    .disabled(locked || !profile.lockWindows.isEmpty)
+                if !profile.lockWindows.isEmpty {
+                    Text("Remove its lock windows first. Removing one waits 24 hours.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .formStyle(.grouped)
@@ -349,7 +356,7 @@ private struct ShortcutRow: View {
     }
 }
 
-private struct AppIcon: View {
+struct AppIcon: View {
     let bundleID: String
 
     var body: some View {

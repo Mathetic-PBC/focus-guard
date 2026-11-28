@@ -350,6 +350,15 @@ any screen. `snapshot-drafts:<path>` then writes a picture of the drafts
 window to a file, which is how the drafts screens are checked without getting
 in the way of whoever is using the Mac.
 
+The settings window is checked the same way. `settings-pane:<name>` chooses a
+pane (`setup`, `social`, `entertainment`, `games`, `adult`, `other`, `passes`,
+`friends`, or `profile:<id>`), `settings-expand:<item id>` opens an item's row,
+`settings-size:<w>x<h>` and `settings-scroll:<y>` bring a long pane into view,
+and `settings-shot:<path>` writes the picture. Every debug build that is
+running hears every command, so prefer `settings-shot:` to `snapshot:` when
+another may be running: only a build that knows the command answers it. The
+sidebar draws nothing into these pictures on macOS 27.
+
 ## License
 
 MIT

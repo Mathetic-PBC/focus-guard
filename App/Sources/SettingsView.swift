@@ -6,14 +6,21 @@ struct SettingsView: View {
     enum Selection: Hashable {
         case setup
         case profile(String)
+        /// Social, Entertainment, Games or Adult.
+        case category(ViceCategory)
+        /// Items that belong to no category.
+        case other
+        case passes
+        case friends
     }
 
     @EnvironmentObject private var session: SessionController
-    @State private var selection: Selection? = .setup
+    @ObservedObject private var router = SettingsRouter.shared
+    @ObservedObject private var vice = ViceController.shared
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selection) {
+            List(selection: $router.selection) {
                 Label("Setup", systemImage: "checklist")
                     .tag(Selection.setup)
                 Section("Profiles") {
@@ -25,6 +32,30 @@ struct SettingsView: View {
                         }
                         .tag(Selection.profile(profile.id))
                     }
+                }
+                Section("Limits") {
+                    ForEach(ViceCategory.allCases) { category in
+                        Label {
+                            HStack {
+                                Text(category.title)
+                                if !vice.config.isOn(category) {
+                                    Spacer()
+                                    Text("Off").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: category.symbol)
+                        }
+                        .tag(Selection.category(category))
+                    }
+                    Label("Other", systemImage: "square.grid.2x2")
+                        .tag(Selection.other)
+                }
+                Section("Unlocking") {
+                    Label("Passes", systemImage: "ticket")
+                        .tag(Selection.passes)
+                    Label("Friends", systemImage: "person.2")
+                        .tag(Selection.friends)
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 280)
@@ -41,20 +72,30 @@ struct SettingsView: View {
             }
         } detail: {
             VStack(spacing: 0) {
-                if session.isLocked { LockedBanner() }
+                if session.isLocked, showsBanner { LockedBanner() }
                 detail
             }
         }
         .onAppear {
-            if selection == .setup, let first = session.config.profiles.first, session.lastSeen[first.id] != nil {
-                selection = .profile(first.id)
+            if !router.chosen, router.selection == .setup, let first = session.config.profiles.first,
+               session.lastSeen[first.id] != nil {
+                router.selection = .profile(first.id)
             }
+        }
+    }
+
+    /// The session banner is about profiles. Limits are always on and can be
+    /// changed during a session, so their panes don't carry it.
+    private var showsBanner: Bool {
+        switch router.selection {
+        case .setup, .profile, .none: return true
+        case .category, .other, .passes, .friends: return false
         }
     }
 
     @ViewBuilder
     private var detail: some View {
-        switch selection {
+        switch router.selection {
         case .profile(let id):
             if let binding = binding(for: id) {
                 ProfileEditor(profile: binding, onDelete: { delete(id) })
@@ -62,6 +103,17 @@ struct SettingsView: View {
             } else {
                 SetupPane(onAddProfile: addProfile)
             }
+        case .category(.adult):
+            AdultPane()
+        case .category(let category):
+            CategoryPane(category: category)
+                .id(category)
+        case .other:
+            OtherPane()
+        case .passes:
+            PassesPane()
+        case .friends:
+            FriendsPane()
         case .setup, .none:
             SetupPane(onAddProfile: addProfile)
         }
@@ -75,6 +127,10 @@ struct SettingsView: View {
                 guard !session.isLocked,
                       let index = session.config.profiles.firstIndex(where: { $0.id == id })
                 else { return }
+                // Lock windows change only through the limits, where removing
+                // one waits. The rest of the profile is edited here.
+                var updated = updated
+                updated.lockWindows = session.config.profiles[index].lockWindows
                 session.config.profiles[index] = updated
             })
     }
@@ -90,12 +146,14 @@ struct SettingsView: View {
         }
         let profile = Profile(name: name)
         session.config.profiles.append(profile)
-        selection = .profile(profile.id)
+        router.selection = .profile(profile.id)
     }
 
+    /// A profile with lock windows can't be deleted: that would be a way
+    /// around the wait for removing them.
     private func delete(_ id: String) {
-        guard !session.isLocked else { return }
-        selection = .setup
+        guard !session.isLocked, session.config.profile(id)?.lockWindows.isEmpty ?? true else { return }
+        router.selection = .setup
         session.config.profiles.removeAll { $0.id == id }
     }
 }
@@ -121,6 +179,9 @@ private struct LockedBanner: View {
 
     private var message: String {
         let name = session.activeProfile?.name ?? "A profile"
+        if let lockEnd = session.lockEnd {
+            return "\(name) is locked until \(When.moment(lockEnd)) and can't be ended before then."
+        }
         if let remaining = session.remaining {
             return "\(name) ends in \(formatCountdown(remaining)). Rules can't be changed until then."
         }
