@@ -21,7 +21,7 @@ XCODEBUILD := xcodebuild -project FocusGuard.xcodeproj -scheme FocusGuard -deriv
 # given ten seconds: lsregister can hang on a path that is already gone.
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
-.PHONY: project build debug test install uninstall clean
+.PHONY: project build debug test blocklist install uninstall clean
 
 project:
 	xcodegen generate --quiet
@@ -34,6 +34,10 @@ debug: project
 
 test:
 	cd Core && swift test
+
+# Rebuilds App/Resources/adult-hosts.txt from its upstream list.
+blocklist:
+	Tools/refresh-adult-hosts.sh
 
 install: build
 	rm -rf "$(DEST)"
