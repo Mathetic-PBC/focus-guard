@@ -151,7 +151,8 @@ public enum ViceEdits {
             return .looser
 
         case .addFriend(let friend):
-            return config.friends.contains(where: { $0.number == friend.number }) ? .neutral : .looser
+            let number = PhoneNumber.normalize(friend.number) ?? friend.number
+            return config.friends.contains(where: { $0.number == number }) ? .neutral : .looser
         case .removeFriend(let id):
             return config.friends.contains(where: { $0.id == id }) ? .tighter : .neutral
 
@@ -312,6 +313,9 @@ public enum ViceEdits {
             change(id) { $0.cliffs.removeAll { $0 == window } }
 
         case .addFriend(let friend):
+            // Stored in one form, so the same number typed two ways is one friend.
+            var friend = friend
+            friend.number = PhoneNumber.normalize(friend.number) ?? friend.number
             if !config.friends.contains(where: { $0.number == friend.number }) { config.friends.append(friend) }
         case .removeFriend(let id):
             config.friends.removeAll { $0.id == id }
@@ -340,7 +344,7 @@ public enum ViceEdits {
     /// Two changes to the same setting share a slot. A new one replaces any
     /// that is waiting there, so a change of mind doesn't leave the earlier
     /// wish to arrive later.
-    static func slot(of edit: ViceEdit) -> String {
+    public static func slot(of edit: ViceEdit) -> String {
         switch edit {
         case .setCategoryLimit(let category, _): return "limit:\(category.rawValue)"
         case .addCategoryCliff(let category, let window), .removeCategoryCliff(let category, let window):

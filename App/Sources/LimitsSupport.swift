@@ -115,35 +115,7 @@ enum LimitScope: Equatable {
 extension ViceEdit {
     /// The setting a change is to. Two changes to the same setting share
     /// one, as they do in `ViceEdits`, where a new one replaces one waiting.
-    var setting: String {
-        switch self {
-        case .setCategoryLimit(let category, _): return "limit:\(category.rawValue)"
-        case .addCategoryCliff(let category, let window), .removeCategoryCliff(let category, let window):
-            return "cliff:\(category.rawValue):\(window.start)-\(window.end)"
-        case .setPassesPerWeek(let category, _): return "passes:\(category.rawValue)"
-        case .setLeadMinutes(let category, _): return "lead:\(category.rawValue)"
-        case .setMaxBookedMinutes(let category, _): return "booked:\(category.rawValue)"
-        case .setMaxFriendMinutes(let category, _): return "friendmax:\(category.rawValue)"
-        case .setFriendUnlock(let category, _): return "friendunlock:\(category.rawValue)"
-        case .setAdultOn: return "adult"
-        case .addItem(let item): return "item:\(item.id)"
-        case .removeItem(let id): return "item:\(id)"
-        case .renameItem(let id, _): return "name:\(id)"
-        case .setItemLimit(let id, _): return "itemlimit:\(id)"
-        case .addItemSite(let id, let site), .removeItemSite(let id, let site): return "site:\(id):\(site)"
-        case .addItemApp(let id, let app): return "app:\(id):\(app.bundleID)"
-        case .removeItemApp(let id, let bundleID): return "app:\(id):\(bundleID)"
-        case .addItemCliff(let id, let window), .removeItemCliff(let id, let window):
-            return "itemcliff:\(id):\(window.start)-\(window.end)"
-        case .addFriend(let friend): return "friend:\(friend.id)"
-        case .removeFriend(let id): return "friend:\(id)"
-        case .setThreshold: return "threshold"
-        case .setPolicy: return "policy"
-        case .setModel: return "model"
-        case .addLockWindow(profileID: let profileID, let window): return "lock:\(profileID):\(window.id)"
-        case .removeLockWindow(profileID: let profileID, windowID: let windowID): return "lock:\(profileID):\(windowID)"
-        }
-    }
+    var setting: String { ViceEdits.slot(of: self) }
 
     func scope(in config: ViceConfig) -> LimitScope {
         switch self {

@@ -444,6 +444,12 @@ enum DebugHook {
     static func install(_ controller: SessionController) {
         DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) { note in
             let command = note.object as? String ?? ""
+            // Every debug build hears every command. One sent with a "home"
+            // is for the run pointed at that folder and no other.
+            if let home = note.userInfo?["home"] as? String,
+               URL(fileURLWithPath: home).standardizedFileURL.path != Paths.home.standardizedFileURL.path {
+                return
+            }
             Task { @MainActor in
                 Log.write("debug: \(command)")
                 if command.hasPrefix("on:") {
