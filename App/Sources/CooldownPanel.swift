@@ -36,6 +36,16 @@ final class CooldownPanel {
         panel.onDrag = { [weak self] origin in self?.move(to: origin) }
         panel.onDragEnd = { [weak self] in self?.remember() }
 
+        if Headless.on {
+            // A scripted run must not be seen. The panel is laid out and
+            // drawn far outside every screen, and takes no clicks.
+            panel.alphaValue = 0
+            panel.ignoresMouseEvents = true
+            panel.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+            panel.orderBack(nil)
+            self.panel = panel
+            return
+        }
         panel.setFrameOrigin(Self.startingOrigin(for: host.fittingSize))
         panel.orderFrontRegardless()
         self.panel = panel
