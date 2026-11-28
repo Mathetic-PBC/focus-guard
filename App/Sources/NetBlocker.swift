@@ -28,23 +28,28 @@ final class NetBlocker {
     private static var address: String { "127.0.0.1:\(port)" }
     private static var base: String { "http://\(address)/proxy.pac" }
 
+    /// Whether this copy may change the system proxy setting. The setting is
+    /// one for the whole Mac, shared with the installed copy, so a debug build
+    /// leaves it alone unless FOCUSGUARD_NET=1 says otherwise: one that took
+    /// it down on starting or quitting left the installed copy's session
+    /// unenforced inside other apps until that copy noticed and put it back.
+    #if DEBUG
+    private static let ownsSystemSetting = ProcessInfo.processInfo.environment["FOCUSGUARD_NET"] == "1"
+    #else
+    private static let ownsSystemSetting = true
+    #endif
+
     private let proxy = LocalProxy(port: NetBlocker.port)
     /// The address macOS should be pointing at, while a session wants it to.
     private var wanted: String?
 
     func listen() {
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["FOCUSGUARD_NO_NET"] == "1" { return }
-        #endif
+        guard Self.ownsSystemSetting else { return }
         proxy.start()
     }
 
     func start(policy: SitePolicy) {
-        #if DEBUG
-        // A test copy must not take the system proxy setting from the
-        // installed copy, which would then take it back, over and over.
-        if ProcessInfo.processInfo.environment["FOCUSGUARD_NO_NET"] == "1" { return }
-        #endif
+        guard Self.ownsSystemSetting else { return }
         let hosts = policy.networkHosts
         guard !hosts.isEmpty else {
             stop()
@@ -64,9 +69,7 @@ final class NetBlocker {
     }
 
     func stop() {
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["FOCUSGUARD_NO_NET"] == "1" { return }
-        #endif
+        guard Self.ownsSystemSetting else { return }
         wanted = nil
         proxy.setRules(pac: ProxyAutoConfig.source(blocking: [], via: Self.address), hosts: [])
         SystemProxy.release(prefix: Self.base)
@@ -74,17 +77,38 @@ final class NetBlocker {
 
     /// Takes the setting down before the process ends, and waits for that.
     func stopBeforeExit() {
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["FOCUSGUARD_NO_NET"] == "1" { return }
-        #endif
+        guard Self.ownsSystemSetting else { return }
         wanted = nil
         SystemProxy.releaseNow(prefix: Self.base)
     }
 
+    /// When the setting was last found not in force, and what was logged
+    /// about it. A stretch of checks that fail the same way is one line.
+    private var outage: (since: Date, said: String)?
+
     /// Puts the setting back if it was switched off in System Settings.
+    ///
+    /// The setting has been seen out of force for hours at a time, every
+    /// service pointing at this app and macOS's effective setting not, with
+    /// nothing in the network services to correct. So the line says what
+    /// macOS was routing through, and another says when it came back.
     func verify() {
-        guard let wanted, !SystemProxy.isInForce(wanted) else { return }
-        Log.write("net: proxy setting is not in force; setting it")
+        guard let wanted else {
+            outage = nil
+            return
+        }
+        if SystemProxy.isInForce(wanted) {
+            if let outage {
+                Log.write("net: proxy setting in force again after \(Int(Date().timeIntervalSince(outage.since)))s")
+                self.outage = nil
+            }
+            return
+        }
+        let said = SystemProxy.effectiveSummary()
+        if outage?.said != said {
+            Log.write("net: proxy setting is not in force (\(said)); setting it")
+            outage = (outage?.since ?? Date(), said)
+        }
         SystemProxy.point(at: wanted)
     }
 }
@@ -137,6 +161,25 @@ enum SystemProxy {
         let settings = SCDynamicStoreCopyProxies(nil) as? [String: Any] ?? [:]
         return (settings["ProxyAutoConfigEnable"] as? Int) == 1
             && (settings["ProxyAutoConfigURLString"] as? String) == address
+    }
+
+    /// What macOS is routing through and the auto-config it has in force,
+    /// for the log: "primary Wi-Fi on en0, auto-config off".
+    static func effectiveSummary() -> String {
+        let settings = SCDynamicStoreCopyProxies(nil) as? [String: Any] ?? [:]
+        let pac = (settings["ProxyAutoConfigEnable"] as? Int) == 1
+            ? (settings["ProxyAutoConfigURLString"] as? String ?? "on, no address") : "off"
+        guard let store = SCDynamicStoreCreate(nil, "com.mathetic.FocusGuard" as CFString, nil, nil) else {
+            return "primary unknown, auto-config \(pac)"
+        }
+        let global = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
+        let interface = global?["PrimaryInterface"] as? String ?? "none"
+        var name = "none"
+        if let id = global?["PrimaryService"] as? String {
+            let setup = SCDynamicStoreCopyValue(store, "Setup:/Network/Service/\(id)" as CFString) as? [String: Any]
+            name = setup?["UserDefinedName"] as? String ?? id
+        }
+        return "primary \(name) on \(interface), auto-config \(pac)"
     }
 
     private static func services() -> [String] {

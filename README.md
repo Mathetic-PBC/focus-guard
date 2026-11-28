@@ -212,6 +212,10 @@ switching a Focus, so a session can be driven from a script. Release builds
 don't contain it. A debug build is a separate app to macOS, with its own
 bundle identifier, and refuses to start unless `FOCUSGUARD_HOME` points it at
 a folder of its own, so it can't touch the installed copy's rules or session.
+It also leaves the system proxy setting alone, since that setting is shared
+with the installed copy. To test blocking inside other apps with a debug
+build, set `FOCUSGUARD_NET=1` and `FOCUSGUARD_PORT` to a free port, with no
+session running in the installed copy.
 
     FOCUSGUARD_HOME=/tmp/fg build/Build/Products/Debug/FocusGuard.app/Contents/MacOS/FocusGuard &
     osascript -l JavaScript -e 'ObjC.import("Foundation");
