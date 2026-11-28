@@ -224,42 +224,74 @@ final class ComposeAttacher {
 /// address and page title, for X profile pages only, and sends nothing
 /// anywhere. It runs when the person asks for it and at no other time.
 enum PeopleImporter {
-    private static let browsers = [
-        "Google/Chrome", "Google/Chrome Beta", "BraveSoftware/Brave-Browser", "Microsoft Edge",
-        "Arc/User Data", "Vivaldi", "Chromium", "com.operasoftware.Opera",
+    /// Folders under Application Support, and the name each browser goes by.
+    private static let browsers: [(folder: String, name: String)] = [
+        ("Google/Chrome", "Chrome"), ("Google/Chrome Beta", "Chrome Beta"),
+        ("BraveSoftware/Brave-Browser", "Brave"), ("Microsoft Edge", "Edge"), ("Arc/User Data", "Arc"),
+        ("Vivaldi", "Vivaldi"), ("Chromium", "Chromium"), ("com.operasoftware.Opera", "Opera"),
     ]
 
-    static func historyFiles() -> [URL] {
+    /// Every history file found, and the browsers whose folder macOS refused
+    /// to open. A browser that isn't installed is neither.
+    static func historyFiles() -> (files: [(file: URL, browser: String)], refused: [String]) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        var files: [URL] = []
+        var files: [(file: URL, browser: String)] = []
+        var refused: [String] = []
         for browser in browsers {
-            let root = support.appendingPathComponent(browser, isDirectory: true)
-            let profiles = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+            let root = support.appendingPathComponent(browser.folder, isDirectory: true)
+            let profiles: [String]
+            do {
+                profiles = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            } catch {
+                if isRefusal(error) { refused.append(browser.name) }
+                continue
+            }
             let candidates = [root] + profiles
                 .filter { $0 == "Default" || $0.hasPrefix("Profile ") }
                 .map { root.appendingPathComponent($0, isDirectory: true) }
             for folder in candidates {
                 let history = folder.appendingPathComponent("History")
-                if FileManager.default.fileExists(atPath: history.path) { files.append(history) }
+                if FileManager.default.fileExists(atPath: history.path) { files.append((history, browser.name)) }
             }
         }
-        return files
+        return (files, refused)
     }
 
     /// Reads every history file found. Call off the main thread.
-    static func run() -> (people: [Person], sources: Int) {
+    static func run() -> (people: [Person], filesRead: Int, refused: [String]) {
         var entries: [(url: String, title: String, visits: Int)] = []
-        let files = historyFiles()
-        for file in files {
+        let found = historyFiles()
+        var refused = found.refused
+        var read = 0
+        for (file, browser) in found.files {
             // The browser keeps its file locked while it runs. A copy isn't.
             let copy = FileManager.default.temporaryDirectory
                 .appendingPathComponent("focusguard-history-\(UUID().uuidString).sqlite")
             defer { try? FileManager.default.removeItem(at: copy) }
-            guard (try? FileManager.default.copyItem(at: file, to: copy)) != nil else { continue }
+            do {
+                try FileManager.default.copyItem(at: file, to: copy)
+            } catch {
+                if isRefusal(error), !refused.contains(browser) { refused.append(browser) }
+                continue
+            }
+            read += 1
             entries += profilePages(in: copy)
         }
-        return (XProfilePage.people(from: entries), files.count)
+        return (XProfilePage.people(from: entries), read, refused)
     }
+
+    /// A refusal by macOS, as opposed to a folder that isn't there. From
+    /// macOS 27 it comes back as a permission error, with no prompt.
+    static func isRefusal(_ error: Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain, error.code == NSFileReadNoPermissionError { return true }
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(EPERM) || error.code == Int(EACCES) { return true }
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? Error { return isRefusal(underlying) }
+        return false
+    }
+
+    /// The Full Disk Access list in System Settings.
+    static let fullDiskAccessSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
 
     private static func profilePages(in file: URL) -> [(url: String, title: String, visits: Int)] {
         var database: OpaquePointer?

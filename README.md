@@ -107,6 +107,12 @@ Chrome and browsers built on it, which is where the names come from. It runs
 only when asked and nothing it reads leaves the Mac. Someone you have never
 visited or tagged has to be typed in full.
 
+From macOS 27, macOS keeps an app out of other apps' folders unless it has
+Full Disk Access, and refuses without asking. Import People names each
+browser it was kept out of, instead of reporting an empty history, and offers
+to open the Full Disk Access list in System Settings. Switch Focus Guard on
+there and import again.
+
 Post is disabled for as long as the rules in force block x.com. When that
 stops being true, the window opens by itself with the drafts first. Post
 opens X's own compose page with the text filled in, in your browser. That

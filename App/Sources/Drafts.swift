@@ -24,6 +24,8 @@ final class DraftsModel: ObservableObject {
     @Published var reviewing = false
     @Published private(set) var importing = false
     @Published private(set) var importResult: String?
+    /// The last import was kept out of a browser's folder by macOS.
+    @Published private(set) var importNeedsAccess = false
     /// How adding each posted draft's images to X's box is going or went.
     @Published private(set) var attaching: [String: ComposeAttacher.State] = [:]
     let attacher = ComposeAttacher()
@@ -97,6 +99,7 @@ final class DraftsModel: ObservableObject {
         guard !importing else { return }
         importing = true
         importResult = nil
+        importNeedsAccess = false
         Task.detached(priority: .userInitiated) {
             let found = PeopleImporter.run()
             await MainActor.run {
@@ -106,14 +109,11 @@ final class DraftsModel: ObservableObject {
                 // A tag being typed when the list arrived can now be matched.
                 let composer = ComposerModel.shared
                 if let caret = composer.textView?.selectedRange().location { composer.refresh(caret: caret) }
-                if found.sources == 0 {
-                    self.importResult = "No Chrome-family browser history was found."
-                } else if found.people.isEmpty {
-                    self.importResult = "No X profile pages were found in your browser history."
-                } else {
-                    self.importResult = "Found \(found.people.count) people, \(added) of them new."
-                }
-                Log.write("drafts: people import read \(found.sources) history file(s), found \(found.people.count), added \(added)")
+                let outcome = PeopleImportOutcome(
+                    filesRead: found.filesRead, found: found.people.count, added: added, refused: found.refused)
+                self.importResult = outcome.message
+                self.importNeedsAccess = outcome.needsFullDiskAccess
+                Log.write("drafts: people import \(outcome.logLine)")
             }
         }
     }
@@ -344,6 +344,11 @@ struct DraftsView: View {
                 Text("Reading browser history…")
             } else {
                 Text(model.importResult ?? peopleSummary)
+                if model.importNeedsAccess {
+                    Button("Open Full Disk Access…") { NSWorkspace.shared.open(PeopleImporter.fullDiskAccessSettings) }
+                        .buttonStyle(.link)
+                        .help("Switch on Focus Guard in the list, then import again.")
+                }
                 Button(model.book.people.isEmpty ? "Import People…" : "Update…") { confirmingImport = true }
                     .buttonStyle(.link)
             }
