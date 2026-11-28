@@ -19,6 +19,32 @@ enum Paths {
     static var log: URL { home.appendingPathComponent("focusguard.log") }
     static var drafts: URL { home.appendingPathComponent("drafts.json") }
     static var media: URL { home.appendingPathComponent("media", isDirectory: true) }
+    /// Limits, passes, friends and the classifier's settings.
+    static var vice: URL { home.appendingPathComponent("vice.json") }
+    /// Time used today, passes, and changes that are waiting.
+    static var viceState: URL { home.appendingPathComponent("vice-state.json") }
+
+    /// The Messages database, read to see a friend's reply. A test run reads
+    /// one of its own and never the real one.
+    static var chatDB: URL {
+        #if DEBUG
+        let override = ProcessInfo.processInfo.environment["FOCUSGUARD_CHATDB"] ?? ""
+        return URL(fileURLWithPath: override.isEmpty ? "/nonexistent/chat.db" : override)
+        #else
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db")
+        #endif
+    }
+}
+
+/// A test run that decides everything and touches nothing: no browser is
+/// read or redirected, no app is quit or hidden. What would have been done
+/// is logged instead. Only a debug build can be run this way.
+enum DryRun {
+    #if DEBUG
+    static let on = ProcessInfo.processInfo.environment["FOCUSGUARD_DRY"] == "1"
+    #else
+    static let on = false
+    #endif
 }
 
 /// A plain text log of what was seen and what was done about it. It is the

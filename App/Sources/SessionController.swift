@@ -10,6 +10,8 @@ private struct SavedState: Codable {
     var suppressed: String?
     var lastSeen: [String: Date] = [:]
     var pollTrusted: Bool?
+    /// When a session started inside a lock window can first be ended.
+    var lockedUntil: Date?
 }
 
 /// Joins the three parts: what macOS reports, the machine that decides, and
@@ -29,6 +31,8 @@ final class SessionController: ObservableObject {
     @Published private(set) var lastSeen: [String: Date] = [:]
     @Published private(set) var shortcutNames: Set<String> = []
     @Published private(set) var deniedBrowsers: Set<String> = []
+    /// Set while a session started inside a lock window can't be ended.
+    @Published private(set) var lockedUntil: Date?
 
     private var machine: SessionMachine
     private var saved: SavedState
@@ -36,8 +40,15 @@ final class SessionController: ObservableObject {
     private let apps = AppBlocker()
     private let net = NetBlocker()
     private let panel = CooldownPanel()
+    private let vice = ViceController.shared
     private var timer: Timer?
     private var ticks = 0
+    /// The running session's site rules, kept so that each tab isn't judged
+    /// against a list parsed afresh.
+    private var sessionPolicy: SitePolicy?
+    /// What the network and app blockers were last given.
+    private var netHosts: [String] = []
+    private var appsProfile: String?
 
     // How Focus changes arrive. `perform()` on the filter is the event. A poll
     // of the filter's current value is the backstop for an event that was
@@ -57,11 +68,20 @@ final class SessionController: ObservableObject {
     private init() {
         config = ConfigStore.load(from: Paths.config)
         saved = (try? JSONDecoder().decode(SavedState.self, from: Data(contentsOf: Paths.state))) ?? SavedState()
-        machine = SessionMachine(restoring: saved.session, suppressed: saved.suppressed)
+        machine = SessionMachine(
+            restoring: saved.session, suppressed: saved.suppressed, lockedUntil: saved.lockedUntil)
         lastSeen = saved.lastSeen
     }
 
+    /// True while a session is running, which is when rules can't be edited.
     var isLocked: Bool { state != .idle }
+
+    /// The time before which the running session can't be ended, if it was
+    /// started inside one of its profile's lock windows.
+    var lockEnd: Date? {
+        guard let until = lockedUntil, until > Date() else { return nil }
+        return until
+    }
 
     /// True while the rules in force keep X out of reach. Drafts written in
     /// that time can't be posted until this goes false.
@@ -90,7 +110,8 @@ final class SessionController: ObservableObject {
         let shortcuts = shortcutNames
         return SessionEnvironment(
             cooldown: { id in config.profile(id).map { TimeInterval($0.cooldownSeconds) } },
-            canHold: { id in config.profile(id).map { shortcuts.contains(FocusHold.onName($0)) } ?? false })
+            canHold: { id in config.profile(id).map { shortcuts.contains(FocusHold.onName($0)) } ?? false },
+            lock: { id, start in config.profile(id)?.lockEnd(startingAt: start) })
     }
 
     // MARK: Start
@@ -100,18 +121,30 @@ final class SessionController: ObservableObject {
         web.onDeniedChange = { [weak self] denied in
             guard let self else { return }
             self.deniedBrowsers = denied
-            self.apps.setExtra(self.closedBrowsers(denied: denied))
+            self.refreshEnforcement()
+        }
+        web.judge = { [weak self] address in self?.pageBlock(for: address) }
+        web.onFrontTab = { [weak self] bundleID, address in
+            self?.vice.noteFrontTab(bundleID: bundleID, address: address)
+        }
+        vice.onChange = { [weak self] newBlock in
+            self?.refreshEnforcement()
+            if newBlock { self?.web.sweep() }
         }
 
         net.listen()
         if case .active(let id) = machine.state, config.profile(id) != nil {
-            startBlocking(id)
+            refreshShortcuts()
         } else {
             machine = machine.state == .idle ? machine : SessionMachine()
-            // A proxy setting left behind by a copy that was killed is removed.
-            net.stop()
         }
+        // A proxy setting left behind by a copy that was killed is removed,
+        // unless something still wants it.
+        net.stop()
+        vice.start()
+        refreshEnforcement()
         state = machine.state
+        lockedUntil = machine.lockedUntil
         save()
 
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -131,6 +164,7 @@ final class SessionController: ObservableObject {
     /// Called when the process is about to end, for any reason it can see
     /// coming. Blocking resumes from the saved session at the next start.
     func prepareToExit() {
+        vice.prepareToExit()
         net.stopBeforeExit()
     }
 
@@ -237,6 +271,7 @@ final class SessionController: ObservableObject {
     private func tick() {
         ticks += 1
         send(.tick)
+        vice.tick()
         if case .coolingDown = state { now = Date() }
         // Asked every second while a session runs, so that needing two
         // answers doesn't make switching the Focus off feel slow.
@@ -259,18 +294,25 @@ final class SessionController: ObservableObject {
             let freed = (x: wasBlocked.x && !isXBlocked, gmail: wasBlocked.gmail && !isGmailBlocked)
             if freed.x || freed.gmail { onUnblocked?(freed.x, freed.gmail) }
         }
+        if machine.lockedUntil != lockedUntil {
+            if let until = machine.lockedUntil, lockedUntil == nil {
+                Log.write("session: locked until \(until); it can't be ended before then")
+            } else if machine.lockedUntil == nil {
+                Log.write("session: the lock has run out")
+            }
+            lockedUntil = machine.lockedUntil
+            save()
+        }
         if machine.state != before || !effects.isEmpty || event != .tick { save() }
     }
 
     private func apply(_ effect: SessionEffect) {
         switch effect {
-        case .startBlocking(let id):
-            startBlocking(id)
+        case .startBlocking:
+            refreshShortcuts()
+            refreshEnforcement()
         case .stopBlocking:
-            web.stop()
-            apps.stop()
-            net.stop()
-            deniedBrowsers = []
+            refreshEnforcement()
         case .showCooldown(let id, let until):
             panel.show(profileName: config.profile(id)?.name ?? "Focus", until: until) { [weak self] in
                 self?.cancelCooldown()
@@ -286,19 +328,65 @@ final class SessionController: ObservableObject {
         }
     }
 
-    private func startBlocking(_ id: String) {
-        guard let profile = config.profile(id) else { return }
-        refreshShortcuts()
-        web.start(policy: profile.sitePolicy)
-        net.start(policy: profile.sitePolicy)
-        apps.start(policy: profile.appPolicy(exempt: AppBlocker.exempt), extra: closedBrowsers(denied: []))
+    // MARK: Enforcement
+
+    /// Points the three blockers at what is in force now: the running
+    /// session's profile, and whatever the limits block at this moment. A
+    /// page or app is blocked when either says so.
+    ///
+    /// Called when a session starts or ends and when the limits change. The
+    /// web blocker isn't handed rules: it asks about each address as it
+    /// reads it, so it only has to be running.
+    func refreshEnforcement() {
+        let profile = machine.state.profileID.flatMap(config.profile)
+        let limits = vice.snapshot
+        sessionPolicy = profile?.sitePolicy
+
+        if sitesAreWatched {
+            web.start()
+        } else if web.isRunning {
+            web.stop()
+            deniedBrowsers = []
+        }
+
+        var seen = Set<String>()
+        let hosts = ((sessionPolicy?.networkHosts ?? []) + limits.networkHosts).filter { seen.insert($0).inserted }
+        if hosts != netHosts {
+            netHosts = hosts
+            if hosts.isEmpty { net.stop() } else { net.start(hosts: hosts) }
+        }
+
+        let extra = closedBrowsers(denied: web.denied).union(limits.blockedApps)
+        let policy = profile?.appPolicy(exempt: AppBlocker.exempt)
+        if policy == nil, extra.isEmpty {
+            if apps.isRunning { apps.stop() }
+            appsProfile = nil
+        } else if !apps.isRunning || appsProfile != profile?.id {
+            apps.start(policy: policy ?? AppPolicy(mode: .block, bundleIDs: []), extra: extra)
+            appsProfile = profile?.id
+        } else {
+            apps.setExtra(extra)
+        }
+    }
+
+    /// True when tabs have to be read: a session with site rules, or limits
+    /// that cover any site.
+    private var sitesAreWatched: Bool {
+        (sessionPolicy?.isActive ?? false) || vice.snapshot.watchesSites
+    }
+
+    /// The judgement on one page. The session's profile is asked first, then
+    /// the limits. A session's block has no reason line: its page says why.
+    private func pageBlock(for address: String) -> PageBlock? {
+        let host = URLComponents(string: address)?.host ?? address
+        if let sessionPolicy, sessionPolicy.blocks(address) { return PageBlock(host: host, reason: nil) }
+        return vice.pageBlock(for: address, host: host)
     }
 
     /// Browsers whose pages cannot be checked are closed, but only while there
     /// are site rules to enforce.
     private func closedBrowsers(denied: Set<String>) -> Set<String> {
-        guard let profile = machine.state.profileID.flatMap(config.profile), profile.sitePolicy.isActive
-        else { return [] }
+        guard sitesAreWatched else { return [] }
         return Browsers.unreadable.union(denied)
     }
 
@@ -324,6 +412,7 @@ final class SessionController: ObservableObject {
     private func save() {
         saved.session = machine.state
         saved.suppressed = machine.suppressed
+        saved.lockedUntil = machine.lockedUntil
         saved.lastSeen = lastSeen
         do {
             try FileManager.default.createDirectory(at: Paths.home, withIntermediateDirectories: true)
@@ -337,6 +426,12 @@ final class SessionController: ObservableObject {
 #if DEBUG
 extension SessionController {
     func debugDragPanel(by offset: NSSize, onButton: Bool) { panel.debugDrag(by: offset, onButton: onButton) }
+
+    func debugRead(_ address: String) {
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
+        if !web.isRunning { Log.write("web: not reading browsers (nothing watches sites)") }
+        web.debugRead(bundleID: front, address: address)
+    }
 }
 
 /// Stands in for macOS switching a Focus, so a build can be exercised without
@@ -374,6 +469,11 @@ enum DebugHook {
                     }
                 } else if command.hasPrefix("compose-") || command.hasPrefix("people-") || command.hasPrefix("mail-") {
                     DraftsDebug.run(command)
+                } else if command.hasPrefix("tab:") {
+                    // "tab:https://…" is judged as a tab in the front browser would be.
+                    controller.debugRead(String(command.dropFirst(4)))
+                } else if command.hasPrefix("limits-") || command.hasPrefix("pass-") || command.hasPrefix("friend-") {
+                    ViceDebug.run(command)
                 } else if command == "drafts" {
                     AppDelegate.showDrafts(reviewing: false)
                 } else if command == "drafts-x" {

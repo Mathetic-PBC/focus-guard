@@ -22,6 +22,8 @@ final class AppBlocker {
     private var startedAt = Date()
     private var closing = Set<pid_t>()
 
+    var isRunning: Bool { policy != nil }
+
     func start(policy: AppPolicy, extra: Set<String>) {
         stop()
         self.policy = policy
@@ -67,6 +69,12 @@ final class AppBlocker {
               bundleID != Bundle.main.bundleIdentifier
         else { return }
 
+        if DryRun.on {
+            if extra.contains(bundleID) || policy.blocks(bundleID), closing.insert(app.processIdentifier).inserted {
+                Log.write("apps: would close \(bundleID)")
+            }
+            return
+        }
         if extra.contains(bundleID) || (policy.mode == .block && policy.blocks(bundleID)) {
             quit(app, bundleID: bundleID)
         } else if policy.mode == .allow, app.activationPolicy == .regular, policy.blocks(bundleID), !app.isHidden {

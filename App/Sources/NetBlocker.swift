@@ -49,8 +49,13 @@ final class NetBlocker {
     }
 
     func start(policy: SitePolicy) {
+        start(hosts: policy.networkHosts)
+    }
+
+    /// Whole hosts to refuse across the Mac: a session's, and those of
+    /// limits that are blocking right now.
+    func start(hosts: [String]) {
         guard Self.ownsSystemSetting else { return }
-        let hosts = policy.networkHosts
         guard !hosts.isEmpty else {
             stop()
             return
