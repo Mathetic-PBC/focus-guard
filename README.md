@@ -82,6 +82,24 @@ These are separate from profiles and need no Focus. In the settings window:
 
 To lock a profile's sessions, add a lock window on the profile's page.
 
+**Setting up from a list.** Since removing a site takes a day, a setup can be
+reviewed before anything is added.
+`python3 Tools/config-page/make_config_page.py ~/Desktop/focus-guard-config.html`
+writes one HTML page, with no network requests, that suggests well-known sites
+and apps for each category, offers only the apps installed on this Mac, and
+shows what is already in Focus Guard (it reads `vice.json` and never writes
+it). Remove rows, add sites or apps, then press **Done**: the page opens
+`focusguard://import?d=<list>`, where the list is base64url-encoded JSON
+(`{"v":1,"categories":{"social":{"sites":[…],"apps":[{"bundleID":…,"name":…}],"limitMinutes":30},…},"other":[{"name":…,"sites":[…],"limitMinutes":15}]}`).
+Focus Guard then shows, in a **Review List** pane, every site and app it would
+add, what is already there, what it leaves out and why, and which changes
+wait. Nothing is applied until **Add These** is pressed there, so a link from
+any page can't change a rule on its own. Each site and app becomes an item of
+its own, adding applies at once, and a raised limit waits 24 hours like any
+other. Finder, System Settings and Focus Guard itself are never taken from a
+list. `python3 Tools/config-page/test_config_page.py` tests the page, running
+its script under node when node is installed.
+
 ### Keeping the Focus itself on during the countdown
 
 Blocking lasts through the countdown with no further setup. The Focus in the
@@ -347,7 +365,11 @@ sessions. `tab:<address>` judges an address as a front tab would be,
 `limits-edit:<json>` makes one change (the JSON is the form changes are saved
 in), `limits-dump` logs what is blocked, `pass-book:<category>|<minutes from
 now>|<length>` books a pass, and `settings-pane:<name>` chooses the pane a
-snapshot shows. A debug build never sends a text and reads no Messages
+snapshot shows. `limits-import:<base64url>` stages a list as the
+`focusguard://import` link does (a debug build's link scheme is
+`focusguard-debug`, so real links never reach it), `limits-import-apply`
+presses Add These and logs what it did, and `limits-import-dismiss` presses
+Don't Add. A debug build never sends a text and reads no Messages
 database but the one `FOCUSGUARD_CHATDB` names.
 
 With `FOCUSGUARD_HEADLESS=1` as well, a debug build shows nothing at all: no
@@ -358,7 +380,7 @@ in the way of whoever is using the Mac.
 
 The settings window is checked the same way. `settings-pane:<name>` chooses a
 pane (`setup`, `social`, `entertainment`, `games`, `adult`, `other`, `passes`,
-`friends`, or `profile:<id>`), `settings-expand:<item id>` opens an item's row,
+`friends`, `review`, or `profile:<id>`), `settings-expand:<item id>` opens an item's row,
 `settings-size:<w>x<h>` and `settings-scroll:<y>` bring a long pane into view,
 and `settings-shot:<path>` writes the picture. Every debug build that is
 running hears every command, so prefer `settings-shot:` to `snapshot:` when

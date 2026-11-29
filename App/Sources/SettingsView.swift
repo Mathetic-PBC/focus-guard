@@ -12,15 +12,22 @@ struct SettingsView: View {
         case other
         case passes
         case friends
+        /// A list a link proposed, shown only while one is waiting.
+        case review
     }
 
     @EnvironmentObject private var session: SessionController
     @ObservedObject private var router = SettingsRouter.shared
     @ObservedObject private var vice = ViceController.shared
+    @ObservedObject private var importer = ImportModel.shared
 
     var body: some View {
         NavigationSplitView {
             List(selection: $router.selection) {
+                if importer.isStaged {
+                    Label("Review List", systemImage: "tray.and.arrow.down")
+                        .tag(Selection.review)
+                }
                 Label("Setup", systemImage: "checklist")
                     .tag(Selection.setup)
                 Section("Profiles") {
@@ -89,7 +96,7 @@ struct SettingsView: View {
     private var showsBanner: Bool {
         switch router.selection {
         case .setup, .profile, .none: return true
-        case .category, .other, .passes, .friends: return false
+        case .category, .other, .passes, .friends, .review: return false
         }
     }
 
@@ -114,6 +121,8 @@ struct SettingsView: View {
             PassesPane()
         case .friends:
             FriendsPane()
+        case .review:
+            ImportPane()
         case .setup, .none:
             SetupPane(onAddProfile: addProfile)
         }

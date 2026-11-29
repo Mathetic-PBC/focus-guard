@@ -33,6 +33,35 @@ enum ViceDebug {
                 + "usage=\(vice.state.usage.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }) "
                 + "passes=\(vice.state.passes.count) waiting=\(vice.state.pending.map(\.summary)) "
                 + "model=\(vice.adult.problem ?? "up")")
+        case "limits-import":
+            // "limits-import:<base64url>" stages a list exactly as the link
+            // focusguard://import?d=<base64url> does. A debug build answers
+            // to another scheme, so real links never reach it.
+            ImportModel.shared.stage(encoded: argument)
+            AppDelegate.showSettings(pane: .review)
+            let model = ImportModel.shared
+            if let proposal = model.proposal {
+                let plan = ViceImport.plan(proposal, config: vice.config)
+                Log.write("debug: import staged: " + plan.edits.map { "\($0.summary)\($0.waits ? " (waits)" : "")" }.joined(separator: "; "))
+            } else {
+                Log.write("debug: import not read: \(model.problem ?? "?")")
+            }
+        case "limits-import-apply":
+            // Presses Add These.
+            let model = ImportModel.shared
+            guard model.proposal != nil else {
+                Log.write("debug: no list to add")
+                return
+            }
+            model.apply()
+            if let outcome = model.outcome {
+                Log.write("debug: import applied=\(outcome.applied.count) unchanged=\(outcome.unchanged) "
+                    + "waiting=\(outcome.waiting.map { "\($0.summary) until \($0.effectiveAt)" }) "
+                    + "refused=\(outcome.refused.map { "\($0.summary): \($0.message)" })")
+            }
+        case "limits-import-dismiss":
+            // Presses Don't Add, or Done.
+            ImportModel.shared.dismiss()
         case "pass-book":
             // "pass-book:adult|540|30" books 30 minutes starting 540 minutes from now.
             guard fields.count == 3, let category = ViceCategory(rawValue: fields[0]),

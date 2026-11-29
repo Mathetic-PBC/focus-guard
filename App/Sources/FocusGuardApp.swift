@@ -169,6 +169,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if url.host == "limits" {
             // The page a limit blocks links here, to book a pass or ask a friend.
             AppDelegate.showSettings(pane: .passes)
+        } else if url.host == "import" {
+            // focusguard://import?d=<base64url> carries a list of sites and
+            // apps from the setup page. Any web page can make such a link, so
+            // this only reads the list and puts it in front of the person.
+            // The pane it opens is the safeguard: nothing is ever applied
+            // until Add These is pressed there, and what is applied then goes
+            // through the same rules and waits as a change made by hand.
+            ImportModel.shared.stage(link: url)
+            AppDelegate.showSettings(pane: .review)
         }
     }
 
@@ -273,7 +282,7 @@ extension AppDelegate {
     }
 
     /// "settings-pane:<name>" chooses a pane: setup, social, entertainment,
-    /// games, adult, other, passes, friends, or profile:<id or name>.
+    /// games, adult, other, passes, friends, review, or profile:<id or name>.
     /// "settings-expand:<item id>" opens or closes an item's row.
     /// "settings-size:<width>x<height>" resizes the window, to see a long pane whole.
     /// "settings-scroll:<y>" scrolls the pane. "settings-shot:<path>" writes a
@@ -290,6 +299,7 @@ extension AppDelegate {
             case "other": pane = .other
             case "passes": pane = .passes
             case "friends": pane = .friends
+            case "review": pane = .review
             default:
                 if let category = ViceCategory(rawValue: argument) {
                     pane = .category(category)

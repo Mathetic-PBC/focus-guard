@@ -5,3 +5,6 @@ DerivedData/
 .DS_Store
 xcuserdata/
 App/Info.plist
+# Pages generated from this Mac's apps and settings.
+Tools/config-page/sample/
+__pycache__/
