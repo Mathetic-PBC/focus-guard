@@ -256,7 +256,13 @@ told that seeking sexual images or video is not allowed and that written
 erotica, sex education, health, relationships, news and discussion are, in
 wording that can be changed in settings. A page is blocked only when the
 model says block with a confidence at or above the bar, 85 unless changed.
-Every verdict is logged. If the model stops answering, Reddit and search
+Every verdict is logged. The model is asked only when there is such a page
+to judge: it first has to answer a few questions whose answers are known,
+unless it did so in the last two minutes, and it is let go of after five
+minutes without a page, since it takes many gigabytes of memory. So the
+first such page after a quiet stretch is judged a few seconds late, while
+the model loads. If the model stops answering, Focus Guard starts Ollama
+when it finds it closed. If it still gets no answer, Reddit and search
 results are closed until it is back, and the menu bar icon shows a warning.
 Nothing is ever judged from an image or a screenshot.
 

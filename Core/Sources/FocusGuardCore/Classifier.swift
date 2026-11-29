@@ -111,8 +111,11 @@ public enum ClassifierRequest {
     /// How long one request may take, model loading included.
     public static let timeout: TimeInterval = 30
     /// How long Ollama keeps the model loaded after a request, so the next
-    /// page does not wait for it to load again.
-    public static let keepAlive = "30m"
+    /// page does not wait for it to load again. The model takes many
+    /// gigabytes, so it is held for minutes and not for the half hour that
+    /// would keep it in memory through a whole working day. The price is
+    /// that the first page after a quiet stretch waits for it to load.
+    public static let keepAlive = "5m"
     /// Changes with the wording of `systemPrompt`, so cached verdicts from an
     /// older prompt are not reused.
     static let promptVersion = "adult-1"

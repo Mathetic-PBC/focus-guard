@@ -65,7 +65,7 @@ final class ClassifierTests: XCTestCase {
         XCTAssertEqual(body["model"] as? String, "gemma4:e4b")
         XCTAssertEqual(body["stream"] as? Bool, false)
         XCTAssertEqual(body["think"] as? Bool, false)
-        XCTAssertEqual(body["keep_alive"] as? String, "30m")
+        XCTAssertEqual(body["keep_alive"] as? String, "5m")
 
         let options = try XCTUnwrap(body["options"] as? [String: Any])
         XCTAssertEqual(options["temperature"] as? Int, 0)

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import FocusGuardCore
 
 /// Answers one question while the Adult category is locked: should this page
@@ -56,13 +56,17 @@ final class AdultJudge: ObservableObject {
         }
     }
 
-    /// Called every second. While the category is locked the model is
-    /// checked every two minutes with questions whose answers are known, and
-    /// sooner after a failure.
+    /// Called every second. It asks the model nothing while all is well:
+    /// the model is checked when there is a page to judge, not on a clock. A
+    /// check every two minutes around the clock kept the whole model in
+    /// memory all day, with nothing to judge for most of it.
+    ///
+    /// Only after a failed check does this ask again, every few seconds, so
+    /// that pages closed because the model was down reopen soon after it is
+    /// back.
     func tick(locked: Bool, settings: ClassifierSettings, now: Date) {
-        guard locked, !probing else { return }
-        let wait = failedRounds > 0 ? Self.retryAfterFailure : SelfCheck.interval
-        if now.timeIntervalSince(lastProbe) >= wait { probe(settings) }
+        guard locked, !probing, failedRounds > 0 else { return }
+        if now.timeIntervalSince(lastProbe) >= Self.retryAfterFailure { probe(settings) }
     }
 
     /// Why a page should be closed, or nil to leave it. `locked` is the line
@@ -77,14 +81,19 @@ final class AdultJudge: ObservableObject {
         if problem != nil {
             return "Adult: the model that judges Reddit and search pages isn't answering, so they are closed until it is back"
         }
-        // No verdict is taken from a model that hasn't passed its check
-        // questions, or that failed the last round. The page is left as it
-        // is for the few seconds until the next round settles it.
-        guard everProbed, health.isUp else { return nil }
         guard let subject = ClassifierSubject.from(address) else { return nil }
+        // A verdict already given needs no model.
         if let verdict = cache.verdict(for: subject, settings: settings) {
             guard verdict.blocks(threshold: settings.threshold) else { return nil }
             return "Adult: \(verdict.reason) (\(verdict.confidence)% sure)"
+        }
+        // No verdict is taken from a model that hasn't passed its check
+        // questions in the last two minutes. With something to judge and no
+        // recent check, the check runs first. The page is left as it is for
+        // the seconds that takes, and judged on a later look.
+        if health.probeDue() {
+            if !probing, failedRounds == 0 { probe(settings) }
+            return nil
         }
         judge(subject, settings: settings)
         return nil
@@ -139,6 +148,37 @@ final class AdultJudge: ObservableObject {
         }
     }
 
+    /// Ollama's own app, which runs the model server.
+    private static let serverApp = "com.electron.ollama"
+    private var lastStart = Date.distantPast
+
+    /// Starts Ollama when a check has failed and it isn't running: after a
+    /// restart of the Mac, or after it was quit. Without this, search and
+    /// Reddit pages would stay closed until someone noticed and opened it.
+    /// It is started hidden and in the background, at most once a minute,
+    /// and only when the model is the one on this Mac.
+    private func startModelServerIfClosed(_ settings: ClassifierSettings) {
+        guard settings.endpoint.contains("localhost") || settings.endpoint.contains("127.0.0.1"),
+              NSRunningApplication.runningApplications(withBundleIdentifier: Self.serverApp).isEmpty,
+              Date().timeIntervalSince(lastStart) >= 60,
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.serverApp)
+        else { return }
+        lastStart = Date()
+        if DryRun.on {
+            Log.write("adult: would start Ollama, which isn't running")
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.hides = true
+        configuration.addsToRecentItems = false
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
+            Log.write(error == nil
+                ? "adult: Ollama wasn't running; started it"
+                : "adult: Ollama wasn't running and couldn't be started: \(error!.localizedDescription)")
+        }
+    }
+
     private func probe(_ settings: ClassifierSettings) {
         probing = true
         lastProbe = Date()
@@ -170,6 +210,7 @@ final class AdultJudge: ObservableObject {
                 self.failedRounds += 1
                 let why = self.health.problem ?? firstTrouble ?? "it gave a wrong answer to a check question"
                 Log.write("adult: model check failed (\(self.failedRounds) in a row): \(firstTrouble ?? why)")
+                self.startModelServerIfClosed(settings)
                 if self.failedRounds >= Self.downAfter, self.problem == nil {
                     self.problem = "The model that judges Reddit and search pages isn't answering (\(why)). Those pages are closed while Adult is locked."
                     Log.write("adult: the model is down; Reddit and search pages are closed until it is back")
