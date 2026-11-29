@@ -356,7 +356,9 @@ final class SessionController: ObservableObject {
             if hosts.isEmpty { net.stop() } else { net.start(hosts: hosts) }
         }
 
-        let extra = closedBrowsers(denied: web.denied).union(limits.blockedApps)
+        // Finder, System Settings and Focus Guard itself are never closed,
+        // whatever list they have been put on.
+        let extra = closedBrowsers(denied: web.denied).union(limits.blockedApps).subtracting(AppBlocker.exempt)
         let policy = profile?.appPolicy(exempt: AppBlocker.exempt)
         if policy == nil, extra.isEmpty {
             if apps.isRunning { apps.stop() }
