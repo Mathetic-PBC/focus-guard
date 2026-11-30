@@ -79,6 +79,11 @@ These are separate from profiles and need no Focus. In the settings window:
    Full Disk Access, the same permission Import People uses.
 5. **Switch on Adult** if you want it. It has no limit to set: once on it is
    blocked unless a pass is active.
+6. **Give it a model**, if Adult is on or any of the other three has a limit
+   or a blocked time. Install [Ollama](https://ollama.com) and run
+   `ollama pull gemma4:e4b` (9.5 GB). The Model pane shows whether it answers.
+   Without it, Reddit and search pages are closed whenever there would be
+   something to judge.
 
 To lock a profile's sessions, add a lock window on the profile's page.
 
@@ -272,8 +277,12 @@ Mac through Ollama, from text alone: the subreddit's name, the post's title,
 the search query and whether it is an image or video search. The model is
 told that seeking sexual images or video is not allowed and that written
 erotica, sex education, health, relationships, news and discussion are, in
-wording that can be changed in settings. A page is blocked only when the
-model says block with a confidence at or above the bar, 85 unless changed.
+wording that can be changed in settings, and is shown ten worked examples:
+disguised spellings, another language, a stated innocent purpose, and the
+look-alikes that are not porn. A page is blocked only when the model says
+block with a confidence at or above the bar, 80 unless changed. On the
+held-back half of a 416-line set written to get past it (`Tools/eval`), that
+let through 2 of 104 and wrongly blocked 5 of 104.
 Every verdict is logged. The model is asked only when there is such a page
 to judge: it first has to answer a few questions whose answers are known,
 unless it did so in the last two minutes, and it is let go of after five
@@ -283,6 +292,28 @@ the model loads. If the model stops answering, Focus Guard starts Ollama
 when it finds it closed. If it still gets no answer, Reddit and search
 results are closed until it is back, and the menu bar icon shows a warning.
 Nothing is ever judged from an image or a screenshot.
+
+**Searches for the other three.** A list of sites can't know that searching
+"snake game" plays a game on the results page. So while Social,
+Entertainment or Games is closed (a blocked time, a limit of zero with no
+pass, or a limit used up), the same Reddit and search pages are put a second
+question: is this a way to play, watch or scroll right now, and which. The
+line it draws is between doing the thing and looking something up about it:
+"pacman" and "watch severance free" are closed, "alphazero chess paper",
+"netflix earnings" and one named person's Twitter are not. A verdict closes
+a page only for a category that is closed at that moment, a pass opens a
+category's searches along with its sites, and a category that is open is
+never judged. This question has its own wording, examples and bar (85), none
+of them settings; one switch in the Model pane turns it off, after the usual
+day. Two sets of searches are in `Tools/eval/leisure`: the one the wording
+was tuned on, and one written afterwards, on which it let through 1 of 44
+and wrongly closed 0 of 50. `Tools/try-classifier.sh` puts both to the model.
+
+**The model's memory.** Ollama keeps what it computed for every request so a
+repeat is faster, and for this kind of model only starts discarding past
+8 GB, so a 9 GB model grows towards 18 GB as pages are judged. Focus Guard
+asks Ollama how large the loaded model is, and lets it go once it has grown
+by 2 GB. The next page loads it again, a second or two late.
 
 **Staying alive.** The app registers itself as a background item, so macOS
 starts it at login and restarts it within a second if it is killed. The session
