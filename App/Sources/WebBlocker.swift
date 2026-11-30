@@ -9,6 +9,15 @@ struct PageBlock {
     let reason: String?
 }
 
+/// What is to be done about one page.
+enum PageDecision {
+    case leave
+    case block(PageBlock)
+    /// A search or Reddit page the model has not read yet. It is kept off
+    /// the screen until it has.
+    case hold
+}
+
 /// Enforces site rules by asking each running browser which pages it is
 /// showing and sending any blocked one to a local page that says so.
 ///
@@ -29,8 +38,8 @@ final class WebBlocker {
         didSet { if denied != oldValue { onDeniedChange?(denied) } }
     }
 
-    /// Asked about every address that is read. Nil leaves the page alone.
-    var judge: ((String) -> PageBlock?)?
+    /// Asked about every address that is read.
+    var judge: ((String) -> PageDecision)?
     /// Told what the front window of a browser is showing, each time it is
     /// read. Time spent on a limited site is counted from this.
     var onFrontTab: ((_ bundleID: String, _ address: String) -> Void)?
@@ -39,6 +48,12 @@ final class WebBlocker {
     private var timer: Timer?
     private var ticks = 0
     private var inFlight = Set<String>()
+    /// Tabs already logged as held, so the log has one line for each.
+    private var holding = Set<String>()
+    /// Where each tab now on the holding page came from, by browser, window
+    /// and tab. The holding page's own address says this too; this is the
+    /// second record of it.
+    private var parked: [String: String] = [:]
 
     var isRunning: Bool { timer != nil }
 
@@ -46,6 +61,7 @@ final class WebBlocker {
     func start() {
         guard timer == nil else { return }
         BlockPage.install()
+        HoldPage.install()
         ticks = 0
         for bundleID in Browsers.readable.keys where Browsers.isRunning(bundleID) {
             check(bundleID, allTabs: true)
@@ -121,11 +137,35 @@ final class WebBlocker {
             // a one-tab-per-window reading is the tab the person is looking at.
             if first, !allTabs { onFrontTab?(bundleID, address) }
             first = false
-            guard let block = judge?(address) else { continue }
-            Log.write("web: blocked \(block.host) in \(bundleID)\(block.reason.map { " (\($0))" } ?? "")")
+            let destination: String
+            let place = "\(bundleID)|\(window)|\(tab)"
+            // Should a browser ever report the holding page without what
+            // follows its address, the tab is still known by where it sits.
+            var shown = address
+            if HoldPage.isHoldPage(address), HoldPage.original(from: address) == nil, let came = parked[place] {
+                shown = HoldPage.address(for: came)
+            }
+            if !HoldPage.isHoldPage(address) { parked[place] = nil }
+            switch action(for: shown) {
+            case .none:
+                continue
+            case .block(let block):
+                Log.write("web: blocked \(block.host) in \(bundleID)\(block.reason.map { " (\($0))" } ?? "")")
+                destination = BlockPage.address(for: block.host, reason: block.reason)
+            case .hold:
+                // Logged once a tab, not at every look while it waits.
+                if holding.insert("\(bundleID)|\(window)|\(tab)|\(address)").inserted {
+                    Log.write("web: holding \(URLComponents(string: address)?.host ?? address) in \(bundleID) until the model has read it")
+                    if holding.count > 500 { holding = [] }
+                }
+                parked[place] = address
+                if parked.count > 500 { parked = [place: address] }
+                destination = HoldPage.address(for: address)
+            case .release(let original):
+                destination = original
+            }
             let redirect = Browsers.redirectScript(
-                bundleID: bundleID, family: family, window: window, tab: tab,
-                to: BlockPage.address(for: block.host, reason: block.reason))
+                bundleID: bundleID, family: family, window: window, tab: tab, to: destination)
             runner.run(redirect) { result in
                 if case .failure(let error) = result {
                     Log.write("web: could not replace tab in \(bundleID): \(error.code) \(error.message)")
@@ -134,17 +174,119 @@ final class WebBlocker {
         }
     }
 
+    /// What to do with a tab showing `address`.
+    private enum TabAction {
+        case none
+        case block(PageBlock)
+        /// Send it to the holding page until the model has read it.
+        case hold
+        /// It was waiting on the holding page and nothing closes it: send it
+        /// back where it came from.
+        case release(String)
+    }
+
+    /// A tab on the holding page is judged by the page it came from: it
+    /// stays while the model is still reading, and otherwise goes to the
+    /// block page or back. Any other tab is judged by what it shows.
+    private func action(for address: String) -> TabAction {
+        if let original = HoldPage.original(from: address) {
+            switch judge?(original) ?? .leave {
+            case .hold: return .none
+            case .block(let block): return .block(block)
+            case .leave: return .release(original)
+            }
+        }
+        switch judge?(address) ?? .leave {
+        case .leave: return .none
+        case .block(let block): return .block(block)
+        case .hold: return .hold
+        }
+    }
+
     #if DEBUG
     /// Puts an address through the same judgement a tab gets, with no browser.
     func debugRead(bundleID: String, address: String) {
         onFrontTab?(bundleID, address)
-        if let block = judge?(address) {
+        let host = URLComponents(string: address)?.host ?? address
+        switch action(for: address) {
+        case .block(let block):
             Log.write("web: would block \(block.host)\(block.reason.map { " (\($0))" } ?? "")")
-        } else {
-            Log.write("web: would allow \(URLComponents(string: address)?.host ?? address)")
+        case .hold:
+            Log.write("web: would hold \(host) at \(HoldPage.address(for: address))")
+        case .release(let original):
+            Log.write("web: would release the held tab to \(original)")
+        case .none:
+            Log.write(HoldPage.original(from: address) == nil ? "web: would allow \(host)" : "web: would keep holding")
         }
     }
     #endif
+}
+
+/// The page a search or Reddit tab waits on while the model reads it. Like
+/// the block page it is a file on disk. Its fragment carries the address the
+/// tab came from, which is how the tab is found again and sent on.
+enum HoldPage {
+    static func address(for original: String) -> String {
+        HeldPage.address(holdPage: Paths.holdPage, original: original)
+    }
+
+    static func original(from address: String) -> String? {
+        HeldPage.original(from: address, holdPage: Paths.holdPage)
+    }
+
+    static func isHoldPage(_ address: String) -> Bool {
+        HeldPage.isHoldPage(address, holdPage: Paths.holdPage)
+    }
+
+    static func install() {
+        try? FileManager.default.createDirectory(at: Paths.home, withIntermediateDirectories: true)
+        try? Data(html.utf8).write(to: Paths.holdPage, options: .atomic)
+    }
+
+    /// The page offers no way on: Focus Guard moves the tab when there is a
+    /// verdict. Reached by Back or Forward it steps back once more, since it
+    /// is a stop on the way and never somewhere to return to.
+    private static let html = """
+        <!doctype html>
+        <html lang="en">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Checking…</title>
+        <style>
+          :root { color-scheme: light dark; --ink: #1d1d1f; --soft: #6e6e73; --paper: #f5f5f7; }
+          @media (prefers-color-scheme: dark) { :root { --ink: #f5f5f7; --soft: #a1a1a6; --paper: #161617; } }
+          html, body { height: 100%; margin: 0; }
+          body { display: grid; place-items: center; background: var(--paper); color: var(--ink);
+                 font: 17px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+          main { max-width: 30rem; padding: 2rem; text-align: center; }
+          h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 .5rem; text-wrap: balance; }
+          p { color: var(--soft); margin: 0; text-wrap: pretty; }
+          #what { color: var(--ink); overflow-wrap: anywhere; margin-bottom: .75rem; }
+        </style>
+        </head>
+        <body>
+        <main>
+          <h1>Checking this page</h1>
+          <p id="what"></p>
+          <p id="why">Focus Guard reads the words of a search or Reddit page before it opens. It opens by itself in a moment.</p>
+        </main>
+        <script>
+          const entry = performance.getEntriesByType("navigation")[0];
+          if (entry && entry.type === "back_forward") history.back();
+          addEventListener("pageshow", (event) => { if (event.persisted) history.back(); });
+          try {
+            const from = new URL(decodeURIComponent(location.hash.slice(1)));
+            const query = from.searchParams.get("q");
+            document.getElementById("what").textContent = query ? "“" + query + "”" : from.host + from.pathname;
+          } catch (error) {}
+          const why = document.getElementById("why");
+          setTimeout(() => { why.textContent = "The model is loading. That takes a few seconds after a quiet stretch."; }, 4000);
+          setTimeout(() => { why.textContent = "Still waiting for the model. If it is not answering, this page will say so shortly."; }, 20000);
+        </script>
+        </body>
+        </html>
+        """
 }
 
 /// The page a blocked tab is sent to. It is a file on disk, so it loads with

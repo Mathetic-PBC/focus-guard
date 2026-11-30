@@ -123,7 +123,7 @@ final class SessionController: ObservableObject {
             self.deniedBrowsers = denied
             self.refreshEnforcement()
         }
-        web.judge = { [weak self] address in self?.pageBlock(for: address) }
+        web.judge = { [weak self] address in self?.pageDecision(for: address) ?? .leave }
         web.onFrontTab = { [weak self] bundleID, address in
             self?.vice.noteFrontTab(bundleID: bundleID, address: address)
         }
@@ -131,6 +131,7 @@ final class SessionController: ObservableObject {
             self?.refreshEnforcement()
             if newBlock { self?.web.sweep() }
         }
+        vice.onVerdict = { [weak self] in self?.web.sweep() }
 
         net.listen()
         if case .active(let id) = machine.state, config.profile(id) != nil {
@@ -379,10 +380,10 @@ final class SessionController: ObservableObject {
 
     /// The judgement on one page. The session's profile is asked first, then
     /// the limits. A session's block has no reason line: its page says why.
-    private func pageBlock(for address: String) -> PageBlock? {
+    private func pageDecision(for address: String) -> PageDecision {
         let host = URLComponents(string: address)?.host ?? address
-        if let sessionPolicy, sessionPolicy.blocks(address) { return PageBlock(host: host, reason: nil) }
-        return vice.pageBlock(for: address, host: host)
+        if let sessionPolicy, sessionPolicy.blocks(address) { return .block(PageBlock(host: host, reason: nil)) }
+        return vice.pageDecision(for: address, host: host)
     }
 
     /// Browsers whose pages cannot be checked are closed, but only while there

@@ -18,8 +18,21 @@ import FocusGuardCore
 /// background. The verdict is there by the next look or the one after.
 @MainActor
 final class PageJudge: ObservableObject {
+    /// What the judge says about one page.
+    enum Ruling: Equatable {
+        /// Nothing here closes it.
+        case leave
+        /// The model has not read it yet. The page is not to be shown until it has.
+        case wait
+        /// Closed, for this reason.
+        case block(String)
+    }
+
     /// One sentence when the model can't be relied on. Nil while it answers.
     @Published private(set) var problem: String?
+    /// Called when an answer has come in that may settle a page that is
+    /// waiting: a verdict, or the end of a round of check questions.
+    var onAnswer: (() -> Void)?
 
     private var hosts: HostSet?
     private var cache = VerdictCache()
@@ -98,22 +111,27 @@ final class PageJudge: ObservableObject {
         }
     }
 
-    /// Why a page should be closed, or nil to leave it. The snapshot says
-    /// which categories are closed at this moment, and in what words.
-    func reasonToBlock(_ address: String, snapshot: ViceSnapshot, settings: ClassifierSettings) -> String? {
+    /// What to do about a page. The snapshot says which categories are
+    /// closed at this moment, and in what words.
+    ///
+    /// A search or Reddit page the model has not read yet comes back as
+    /// `.wait`, and the caller keeps it off the screen until this is asked
+    /// again and answers something else. Asking again is how a waiting page
+    /// is followed up: the questions are put once however often it is asked.
+    func decide(_ address: String, snapshot: ViceSnapshot, settings: ClassifierSettings) -> Ruling {
         if snapshot.adultLocked, let locked = snapshot.adultBlock?.reason {
-            if hosts?.contains(address: address) == true { return locked }
+            if hosts?.contains(address: address) == true { return .block(locked) }
             if let host = URLComponents(string: address)?.host?.lowercased(),
                Self.adultSuffixes.contains(where: host.hasSuffix) {
-                return locked
+                return .block(locked)
             }
         }
         let topics = snapshot.judgedTopics
-        guard !topics.isEmpty, ClassifierSubject.isJudgedPageType(address) else { return nil }
+        guard !topics.isEmpty, ClassifierSubject.isJudgedPageType(address) else { return .leave }
         if problem != nil {
-            return "\(Self.closedNames(snapshot)): the model that judges Reddit and search pages isn't answering, so they are closed until it is back"
+            return .block("\(Self.closedNames(snapshot)): the model that judges Reddit and search pages isn't answering, so they are closed until it is back")
         }
-        guard let subject = ClassifierSubject.from(address) else { return nil }
+        guard let subject = ClassifierSubject.from(address) else { return .leave }
 
         // A verdict already given needs no model. Adult is looked at first.
         var unanswered: [JudgeTopic] = []
@@ -122,21 +140,20 @@ final class PageJudge: ObservableObject {
                 unanswered.append(topic)
                 continue
             }
-            if let block = snapshot.block(for: verdict, threshold: settings.bar(for: topic)) { return block.reason }
+            if let block = snapshot.block(for: verdict, threshold: settings.bar(for: topic)) { return .block(block.reason) }
         }
-        guard !unanswered.isEmpty else { return nil }
+        guard !unanswered.isEmpty else { return .leave }
 
         // No verdict is taken from a model that hasn't passed its check
         // questions in the last two minutes, on every question in play. With
-        // something to judge and no recent check, the check runs first. The
-        // page is left as it is for the seconds that takes, and judged on a
-        // later look.
+        // something to judge and no recent check, the check runs first, and
+        // the page waits for it and then for its own answer.
         if health.probeDue() || !topics.isSubset(of: checkedTopics) {
             if !probing, failedRounds == 0 { probe(settings, topics) }
-            return nil
+            return .wait
         }
         for topic in unanswered { judge(subject, settings: settings, topic: topic) }
-        return nil
+        return .wait
     }
 
     /// "Adult", or "Adult, Games": the closed categories the model answers for.
@@ -198,6 +215,7 @@ final class PageJudge: ObservableObject {
                 // Find out now whether the model is down, not in two minutes.
                 self.lastProbe = .distantPast
                 self.failedRounds = max(self.failedRounds, 1)
+                self.onAnswer?()
                 return
             }
             self.cache.store(verdict, for: subject, settings: settings, topic: topic)
@@ -205,6 +223,7 @@ final class PageJudge: ObservableObject {
             let bar = verdict.blocks(threshold: settings.bar(for: topic)) ? "at the bar" : "under the bar"
             Log.write("\(topic.rawValue): \(said) \(verdict.confidence) \"\(subject.line)\" (\(verdict.reason))"
                 + (verdict.verdict == "block" ? "; \(bar)" : ""))
+            self.onAnswer?()
         }
     }
 
@@ -279,6 +298,8 @@ final class PageJudge: ObservableObject {
                 }
             }
             self.everProbed = true
+            // A page that waited for this round is looked at again now.
+            self.onAnswer?()
         }
     }
 

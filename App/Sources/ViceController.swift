@@ -28,6 +28,9 @@ final class ViceController: ObservableObject {
     /// something that was open has just closed, which is the moment to look
     /// at background tabs instead of waiting for the next sweep.
     var onChange: ((_ newBlock: Bool) -> Void)?
+    /// Called when the model has answered, so that tabs waiting on it are
+    /// looked at now and not at the next round.
+    var onVerdict: (() -> Void)?
 
     private var signature = ""
     private var blockedItems = Set<String>()
@@ -56,6 +59,7 @@ final class ViceController: ObservableObject {
     func start() {
         let rules = config.items.count
         Log.write("limits: \(rules) item(s), adult \(config.adultOn ? "on" : "off"), searches judged for the other categories \(config.classifier.judgesLeisure ? "too" : "not"), \(state.pending.count) change(s) waiting, \(state.passes.count) pass(es)")
+        judge.onAnswer = { [weak self] in self?.onVerdict?() }
         judge.start()
         refresh(now: Date())
         checkMessages()
@@ -155,14 +159,18 @@ final class ViceController: ObservableObject {
 
     /// What the limits say about one page: a limit that ran out, a time of
     /// day, the adult list, or the model's reading of a search or Reddit
-    /// page, for Adult and for any of the other three that is closed.
-    func pageBlock(for address: String, host: String) -> PageBlock? {
-        guard address.hasPrefix("http") else { return nil }
+    /// page, for Adult and for any of the other three that is closed. A
+    /// page the model has yet to read is held until it has.
+    func pageDecision(for address: String, host: String) -> PageDecision {
+        guard address.hasPrefix("http") else { return .leave }
         if let block = snapshot.block(forAddress: address) {
-            return PageBlock(host: host, reason: block.reason)
+            return .block(PageBlock(host: host, reason: block.reason))
         }
-        guard let reason = judge.reasonToBlock(address, snapshot: snapshot, settings: config.classifier) else { return nil }
-        return PageBlock(host: host, reason: reason)
+        switch judge.decide(address, snapshot: snapshot, settings: config.classifier) {
+        case .leave: return .leave
+        case .wait: return .hold
+        case .block(let reason): return .block(PageBlock(host: host, reason: reason))
+        }
     }
 
     // MARK: Changes

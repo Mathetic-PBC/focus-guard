@@ -16,6 +16,8 @@ enum Paths {
     static var config: URL { home.appendingPathComponent("config.json") }
     static var state: URL { home.appendingPathComponent("state.json") }
     static var blockPage: URL { home.appendingPathComponent("blocked.html") }
+    /// Where a search or Reddit tab waits while the model reads it.
+    static var holdPage: URL { home.appendingPathComponent("checking.html") }
     static var log: URL { home.appendingPathComponent("focusguard.log") }
     static var drafts: URL { home.appendingPathComponent("drafts.json") }
     static var media: URL { home.appendingPathComponent("media", isDirectory: true) }

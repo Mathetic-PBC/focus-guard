@@ -12,7 +12,7 @@ struct ModelPane: View {
             Section {
                 PaneHeader(
                     title: "Model",
-                    text: "A model running on this Mac judges Reddit pages and searches from their words: the subreddit name, the post title, the search query. While Adult is locked it asks whether a page is seeking sexual images or video. While Social, Entertainment or Games is closed it asks whether a page is a way to play, watch or scroll, so that searching for a game that plays on the results page is closed with the rest. No images or screenshots are ever examined.")
+                    text: "A model running on this Mac judges Reddit pages and searches from their words: the subreddit name, the post title, the search query. While Adult is locked it asks whether a page is seeking sexual images or video. While Social, Entertainment or Games is closed it asks whether a page is a way to play, watch or scroll, so that searching for a game that plays on the results page is closed with the rest. A page is held on a checking screen until the model has read it, about a second, longer when the model has to load. No images or screenshots are ever examined.")
             }
             ClassifierSection(feedback: feedback)
             WaitingSection(scope: .model)

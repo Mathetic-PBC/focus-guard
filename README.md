@@ -286,9 +286,13 @@ let through 2 of 104 and wrongly blocked 5 of 104.
 Every verdict is logged. The model is asked only when there is such a page
 to judge: it first has to answer a few questions whose answers are known,
 unless it did so in the last two minutes, and it is let go of after five
-minutes without a page, since it takes many gigabytes of memory. So the
-first such page after a quiet stretch is judged a few seconds late, while
-the model loads. If the model stops answering, Focus Guard starts Ollama
+minutes without a page, since it takes many gigabytes of memory. A page is
+not shown until the model has read it: the tab is sent to a local page that
+says it is being checked, and from there back to where it came from or on
+to the block page. That takes about a second, a few seconds when the check
+questions are due, and about ten when the model has to load first. Without
+the wait, the results were on screen while the model read them, long enough
+to play a game in them or to click through to a site that is on no list. If the model stops answering, Focus Guard starts Ollama
 when it finds it closed. If it still gets no answer, Reddit and search
 results are closed until it is back, and the menu bar icon shows a warning.
 Nothing is ever judged from an image or a screenshot.
