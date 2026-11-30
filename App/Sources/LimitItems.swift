@@ -439,7 +439,6 @@ struct CategoryItemsSection: View {
             }
             ForEach(shown) { item in
                 ItemRow(item: item, feedback: feedback)
-                    .listRowSeparator(.hidden)
             }
             if items.isEmpty {
                 Text("Nothing in \(category.title) yet.").foregroundStyle(.secondary)
