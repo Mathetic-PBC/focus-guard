@@ -2,8 +2,9 @@ import AppKit
 import FocusGuardCore
 import SwiftUI
 
-/// Passes left, open and booked, and the two ways to get one: book it ahead,
-/// or ask a friend.
+/// Everything about unlocking, in one pane: passes left, open and booked,
+/// the two ways to get one (book it ahead, or ask a friend), and the friends
+/// who can be asked.
 struct PassesPane: View {
     @ObservedObject private var vice = ViceController.shared
     @ObservedObject private var router = SettingsRouter.shared
@@ -14,66 +15,70 @@ struct PassesPane: View {
         let categories = vice.categoriesWithPasses
         let active = vice.state.passes.filter { $0.isActive(at: now) }
         let upcoming = vice.state.passes.filter { $0.isUpcoming(at: now) }
-        Form {
-            Section {
-                PaneHeader(
-                    title: "Passes",
-                    text: "A pass opens a category for a while, past its limit and blocked times. Book one ahead, or have a friend reply YES to a text. A pass never opens what a Focus session blocks.")
-            }
-
-            if categories.isEmpty {
+        ScrollViewReader { proxy in
+            Form {
                 Section {
-                    Text("No category has passes yet. Set passes a week on a category's page under Limits.")
-                        .foregroundStyle(.secondary)
+                    PaneHeader(
+                        title: "Passes & Friends",
+                        text: "A pass opens a category for a while, past its limit and blocked times. Book one ahead, or have a friend reply YES to a text. A pass never opens what a Focus session blocks.")
                 }
-            } else {
-                Section {
-                    ForEach(categories) { category in
-                        LabeledContent(category.title) {
-                            Text("\(vice.remaining(category)) of \(vice.config[category].passesPerWeek) left")
-                                .monospacedDigit()
+
+                if categories.isEmpty {
+                    Section {
+                        Text("No category has passes yet. Set passes a week on a category's page under Limits.")
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Section {
+                        ForEach(categories) { category in
+                            LabeledContent(category.title) {
+                                Text("\(vice.remaining(category)) of \(vice.config[category].passesPerWeek) left")
+                                    .monospacedDigit()
+                            }
                         }
-                    }
-                } header: {
-                    Text("This week")
-                } footer: {
-                    Text("Weeks run Monday to Sunday. A pass counts against the week it starts in.")
-                }
-            }
-
-            if !active.isEmpty {
-                Section("Open now") {
-                    ForEach(active) { pass in
-                        Label(openText(pass), systemImage: "lock.open.fill")
-                            .foregroundStyle(.green)
-                    }
-                }
-            }
-
-            if !upcoming.isEmpty {
-                Section {
-                    ForEach(upcoming) { pass in
-                        HStack {
-                            Image(systemName: "ticket").foregroundStyle(.secondary)
-                            Text("\(pass.category.title), \(When.range(pass.start, pass.end, now: now))")
-                            Spacer()
-                            Button("Cancel") { cancel(pass) }
+                        ForEach(active) { pass in
+                            Label(openText(pass), systemImage: "lock.open.fill")
+                                .foregroundStyle(.green)
                         }
+                        ForEach(upcoming) { pass in
+                            HStack {
+                                Image(systemName: "ticket").foregroundStyle(.secondary)
+                                Text("Booked: \(pass.category.title), \(When.range(pass.start, pass.end, now: now))")
+                                Spacer()
+                                Button("Cancel") { cancel(pass) }
+                            }
+                        }
+                        ErrorLine(feedback["cancel"])
+                    } header: {
+                        Text("This week")
+                    } footer: {
+                        Text("Weeks run Monday to Sunday. A pass counts against the week it starts in. Cancelling a booked pass before it starts gives it back.")
                     }
-                    ErrorLine(feedback["cancel"])
-                } header: {
-                    Text("Booked")
-                } footer: {
-                    Text("Cancelling before it starts gives the pass back.")
                 }
-            }
 
-            if !categories.isEmpty {
-                BookSection(categories: categories, feedback: feedback)
+                if !categories.isEmpty {
+                    BookSection(categories: categories, feedback: feedback)
+                }
+                AskSection(feedback: feedback)
+                FriendsSection()
+                    .id("friends")
             }
-            AskSection(feedback: feedback)
+            .formStyle(.grouped)
+            .onAppear {
+                vice.checkMessages()
+                bring(router.anchor, with: proxy)
+            }
+            .onChange(of: router.anchor) { _, anchor in bring(anchor, with: proxy) }
         }
-        .formStyle(.grouped)
+    }
+
+    /// Scrolls to a part of the pane that something asked for by name.
+    private func bring(_ anchor: String?, with proxy: ScrollViewProxy) {
+        guard let anchor else { return }
+        DispatchQueue.main.async {
+            withAnimation { proxy.scrollTo(anchor, anchor: .top) }
+            router.anchor = nil
+        }
     }
 
     private func openText(_ pass: Pass) -> String {
@@ -200,7 +205,7 @@ private struct AskSection: View {
                 waiting(request)
             } else if vice.config.friends.isEmpty {
                 LabeledContent("No friends yet") {
-                    Button("Add a Friend…") { router.show(.friends) }
+                    Button("Add a Friend…") { router.showFriends() }
                 }
             } else if categories.isEmpty {
                 Text("No category with passes has friend unlock on.")
@@ -214,7 +219,8 @@ private struct AskSection: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let problem = vice.messagesProblem {
+            if vice.state.request != nil, let problem = vice.messagesProblem {
+                // While a request is out, this is what stops its answer being seen.
                 LabeledContent {
                     Button("Open Full Disk Access") { NSWorkspace.shared.open(PeopleImporter.fullDiskAccessSettings) }
                 } label: {

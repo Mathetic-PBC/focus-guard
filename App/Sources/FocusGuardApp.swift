@@ -281,9 +281,12 @@ extension AppDelegate {
         }
     }
 
-    /// "settings-pane:<name>" chooses a pane: setup, social, entertainment,
-    /// games, adult, other, passes, friends, review, or profile:<id or name>.
-    /// "settings-expand:<item id>" opens or closes an item's row.
+    /// "settings-pane:<name>" chooses a pane: today, setup, social,
+    /// entertainment, games, adult, other, passes, friends, model, review, or
+    /// profile:<id or name>.
+    /// "settings-expand:<name>" opens or closes an item's row, by its id, or a
+    /// group: pass-rules:<category>, adult-what, model-wording, friend-request,
+    /// setup-builtin, connect:<profile id>, hold:<profile id>.
     /// "settings-size:<width>x<height>" resizes the window, to see a long pane whole.
     /// "settings-scroll:<y>" scrolls the pane. "settings-shot:<path>" writes a
     /// PNG of the window, as "snapshot:" does.
@@ -295,11 +298,17 @@ extension AppDelegate {
         case "settings-pane":
             let pane: SettingsView.Selection?
             switch argument {
+            case "today": pane = .today
             case "setup": pane = .setup
             case "other": pane = .other
             case "passes": pane = .passes
-            case "friends": pane = .friends
+            case "model": pane = .model
             case "review": pane = .review
+            case "friends":
+                // The friends list is the last part of the Passes pane.
+                router.showFriends()
+                showSettings()
+                return
             default:
                 if let category = ViceCategory(rawValue: argument) {
                     pane = .category(category)
@@ -431,7 +440,7 @@ struct MenuContent: View {
         Button(drafts.total == 0 ? "Drafts…" : "Drafts… (\(drafts.total))") {
             AppDelegate.showDrafts(reviewing: false)
         }
-        Button("Limits & Passes…") { AppDelegate.showSettings(pane: .passes) }
+        Button("Limits & Passes…") { AppDelegate.showSettings(pane: .today) }
         Button("Settings…") { AppDelegate.showSettings() }
         if !Background.isEnabled {
             Divider()

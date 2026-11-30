@@ -79,18 +79,27 @@ struct ProfileEditor: View {
                     Label("Not connected to a Focus yet", systemImage: "circle.dashed")
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Step(1, "In System Settings › Focus, choose the Focus that should use this profile.")
-                Step(2, "Under Focus Filters, click Add Filter and choose Focus Guard.")
-                Step(3, "Set Profile to “\(profile.name)” and click Add.")
-                Step(4, "Switch that Focus on once. This line turns green when Focus Guard sees it.")
+            if session.lastSeen[profile.id] == nil {
+                // Not connected yet: the steps are what the pane is for.
+                connectSteps
+            } else {
+                NamedDisclosure("How to connect a Focus", name: "connect:\(profile.id)") { connectSteps }
             }
-            .padding(.vertical, 2)
         } header: {
             Text("Connect a Focus")
         } footer: {
             Text("One profile can be connected to several Focuses. Each Focus can have one profile.")
         }
+    }
+
+    private var connectSteps: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Step(1, "In System Settings › Focus, choose the Focus that should use this profile.")
+            Step(2, "Under Focus Filters, click Add Filter and choose Focus Guard.")
+            Step(3, "Set Profile to “\(profile.name)” and click Add.")
+            Step(4, "Switch that Focus on once. This line turns green when Focus Guard sees it.")
+        }
+        .padding(.vertical, 2)
     }
 
     // MARK: Websites
@@ -290,10 +299,14 @@ struct ProfileEditor: View {
             if let holdMessage {
                 Text(holdMessage).font(.callout).foregroundStyle(.secondary)
             }
+            NamedDisclosure("How this works", name: "hold:\(profile.id)") {
+                Fine("macOS lets an app switch a Focus only through Shortcuts, so these two shortcuts are how Focus Guard turns the Focus back on when you click it off, keeps notifications silenced for the wait, and turns it off at the end.")
+                Fine("To make one by hand: new shortcut, add the Set Focus action, choose the Focus, and give it the exact name shown.")
+            }
         } header: {
             Text("Keep the Focus itself on")
         } footer: {
-            Text("Optional. Blocking lasts through the cool-down either way. macOS lets an app switch a Focus only through Shortcuts, so these two shortcuts are how Focus Guard turns the Focus back on when you click it off, keeps notifications silenced for the wait, and turns it off at the end. To make one by hand: new shortcut, add the Set Focus action, choose the Focus, and give it the exact name shown.")
+            Text("Optional. Blocking lasts through the cool-down either way.")
         }
         .onAppear { session.refreshShortcuts() }
     }

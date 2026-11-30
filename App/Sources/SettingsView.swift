@@ -4,14 +4,18 @@ import SwiftUI
 
 struct SettingsView: View {
     enum Selection: Hashable {
+        /// What holds right now, in one place. The window opens on it.
+        case today
         case setup
         case profile(String)
         /// Social, Entertainment, Games or Adult.
         case category(ViceCategory)
         /// Items that belong to no category.
         case other
+        /// Passes, and the friends who can grant one.
         case passes
-        case friends
+        /// The model that judges searches and Reddit pages.
+        case model
         /// A list a link proposed, shown only while one is waiting.
         case review
     }
@@ -22,87 +26,118 @@ struct SettingsView: View {
     @ObservedObject private var importer = ImportModel.shared
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $router.selection) {
-                if importer.isStaged {
-                    Label("Review List", systemImage: "tray.and.arrow.down")
-                        .tag(Selection.review)
+        Group {
+            if Headless.on {
+                // A scripted test run draws the window into a picture, and
+                // the sidebar's see-through material comes out blank there.
+                // So the same list is laid out as a plain column, to be read.
+                HStack(spacing: 0) {
+                    sidebar
+                        .listStyle(.inset)
+                        .frame(width: 210)
+                    Divider()
+                    detailColumn
                 }
-                Label("Setup", systemImage: "checklist")
-                    .tag(Selection.setup)
-                Section("Profiles") {
-                    ForEach(session.config.profiles) { profile in
-                        Label {
-                            Text(profile.name.isEmpty ? "Untitled" : profile.name)
-                        } icon: {
-                            Image(systemName: session.state.profileID == profile.id ? "shield.fill" : "shield")
-                        }
-                        .tag(Selection.profile(profile.id))
-                    }
+            } else {
+                NavigationSplitView {
+                    sidebar
+                        .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 280)
+                } detail: {
+                    detailColumn
                 }
-                Section("Limits") {
-                    ForEach(ViceCategory.allCases) { category in
-                        Label {
-                            HStack {
-                                Text(category.title)
-                                if !vice.config.isOn(category) {
-                                    Spacer()
-                                    Text("Off").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        } icon: {
-                            Image(systemName: category.symbol)
-                        }
-                        .tag(Selection.category(category))
-                    }
-                    Label("Other", systemImage: "square.grid.2x2")
-                        .tag(Selection.other)
-                }
-                Section("Unlocking") {
-                    Label("Passes", systemImage: "ticket")
-                        .tag(Selection.passes)
-                    Label("Friends", systemImage: "person.2")
-                        .tag(Selection.friends)
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 280)
-            .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Button(action: addProfile) {
-                        Label("New Profile", systemImage: "plus")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(session.isLocked)
-                    Spacer()
-                }
-                .padding(10)
-            }
-        } detail: {
-            VStack(spacing: 0) {
-                if session.isLocked, showsBanner { LockedBanner() }
-                detail
             }
         }
         .onAppear {
-            if !router.chosen, router.selection == .setup, let first = session.config.profiles.first,
-               session.lastSeen[first.id] != nil {
-                router.selection = .profile(first.id)
+            // Setup leads only until there is something set up.
+            if !router.chosen, router.selection == .setup, isSetUp {
+                router.selection = .today
             }
         }
     }
 
+    private var sidebar: some View {
+        List(selection: $router.selection) {
+            if importer.isStaged {
+                Label("Review List", systemImage: "tray.and.arrow.down")
+                    .tag(Selection.review)
+            }
+            Label("Today", systemImage: "sun.max")
+                .tag(Selection.today)
+            Section("Limits") {
+                ForEach(ViceCategory.allCases) { category in
+                    Label {
+                        HStack {
+                            Text(category.title)
+                            if !vice.config.isOn(category) {
+                                Spacer()
+                                Text("Off").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: category.symbol)
+                    }
+                    .tag(Selection.category(category))
+                }
+                Label("Other", systemImage: "square.grid.2x2")
+                    .tag(Selection.other)
+                Label("Passes & Friends", systemImage: "ticket")
+                    .tag(Selection.passes)
+                Label("Model", systemImage: "text.magnifyingglass")
+                    .tag(Selection.model)
+            }
+            Section("Focus Profiles") {
+                ForEach(session.config.profiles) { profile in
+                    Label {
+                        Text(profile.name.isEmpty ? "Untitled" : profile.name)
+                    } icon: {
+                        Image(systemName: session.state.profileID == profile.id ? "shield.fill" : "shield")
+                    }
+                    .tag(Selection.profile(profile.id))
+                }
+                Label("Setup", systemImage: "checklist")
+                    .tag(Selection.setup)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Button(action: addProfile) {
+                    Label("New Profile", systemImage: "plus")
+                }
+                .buttonStyle(.borderless)
+                .disabled(session.isLocked)
+                Spacer()
+            }
+            .padding(10)
+        }
+    }
+
+    private var detailColumn: some View {
+        VStack(spacing: 0) {
+            if session.isLocked, showsBanner { LockedBanner() }
+            detail
+        }
+    }
+
+    /// True once anything has been made: a profile, a limit, the adult rules.
+    private var isSetUp: Bool {
+        !session.config.profiles.isEmpty || !vice.config.items.isEmpty || vice.config.adultOn
+    }
+
     /// The session banner is about profiles. Limits are always on and can be
-    /// changed during a session, so their panes don't carry it.
+    /// changed during a session, so their panes don't carry it. Today says
+    /// what the session is doing in its own first line.
     private var showsBanner: Bool {
         switch router.selection {
         case .setup, .profile, .none: return true
-        case .category, .other, .passes, .friends, .review: return false
+        case .today, .category, .other, .passes, .model, .review: return false
         }
     }
 
     @ViewBuilder
     private var detail: some View {
         switch router.selection {
+        case .today:
+            TodayPane()
         case .profile(let id):
             if let binding = binding(for: id) {
                 ProfileEditor(profile: binding, onDelete: { delete(id) })
@@ -110,8 +145,6 @@ struct SettingsView: View {
             } else {
                 SetupPane(onAddProfile: addProfile)
             }
-        case .category(.adult):
-            AdultPane()
         case .category(let category):
             CategoryPane(category: category)
                 .id(category)
@@ -119,8 +152,8 @@ struct SettingsView: View {
             OtherPane()
         case .passes:
             PassesPane()
-        case .friends:
-            FriendsPane()
+        case .model:
+            ModelPane()
         case .review:
             ImportPane()
         case .setup, .none:
@@ -295,10 +328,13 @@ struct SetupPane: View {
                         }
                     }
                 }
+                NamedDisclosure("How this works", name: "setup-builtin") {
+                    Fine("While a profile is on, the sites on its block list are refused across the Mac, which reaches the browsers built into apps like Claude, Codex and Engelbart. Apps built on WebKit only respect that once macOS is told not to retry a refused connection directly. Changing that setting takes your password, once.")
+                    Fine("With it on, if Focus Guard is ever missing during a session, Safari and other WebKit apps show every site as offline: switch off Automatic Proxy Configuration under Network › Details › Proxies to recover.")
+                    Fine("Path rules and allow lists don't apply inside other apps.")
+                }
             } header: {
                 Text("4. Built-in browsers in other apps")
-            } footer: {
-                Text("While a profile is on, the sites on its block list are refused across the Mac, which reaches the browsers built into apps like Claude, Codex and Engelbart. Apps built on WebKit only respect that once macOS is told not to retry a refused connection directly. Changing that setting takes your password, once. With it on, if Focus Guard is ever missing during a session, Safari and other WebKit apps show every site as offline: switch off Automatic Proxy Configuration under Network › Details › Proxies to recover. Path rules and allow lists don't apply inside other apps.")
             }
 
             Section("Record") {

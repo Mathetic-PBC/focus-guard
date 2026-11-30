@@ -89,7 +89,7 @@ final class ImportModel: ObservableObject {
         problem = nil
         outcome = nil
         let router = SettingsRouter.shared
-        if router.selection == .review { router.show(next.map(SettingsView.Selection.category) ?? .setup) }
+        if router.selection == .review { router.show(next.map(SettingsView.Selection.category) ?? .today) }
     }
 }
 
@@ -319,7 +319,7 @@ private struct OutcomeSection: View {
         } header: {
             Text("Added")
         } footer: {
-            Text("Each is under its category now. Removing one there waits 24 hours. A change that waits can be called off in its category's pane.")
+            Text("Each is under its category now. Removing one there waits 24 hours. A change that waits can be called off under Today.")
         }
     }
 }

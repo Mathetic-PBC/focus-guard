@@ -2,8 +2,10 @@ import AppKit
 import FocusGuardCore
 import SwiftUI
 
-/// The people who can unlock a category by replying YES to a text.
-struct FriendsPane: View {
+/// The people who can unlock a category by replying YES to a text. The last
+/// part of the Passes pane, so that asking a friend and adding one are in
+/// the same place.
+struct FriendsSection: View {
     @ObservedObject private var vice = ViceController.shared
     @StateObject private var feedback = EditFeedback()
 
@@ -15,92 +17,74 @@ struct FriendsPane: View {
             guard case .addFriend(let friend) = pending.edit else { return nil }
             return (pending, friend)
         }
-        Form {
-            Section {
-                PaneHeader(
-                    title: "Friends",
-                    text: "A friend approves an unlock by replying YES to a text Focus Guard sends from this Mac. Your own number can't be added. Adding a friend takes a day. Removing one applies now.")
-            }
-
-            Section {
-                ForEach(vice.config.friends) { friend in
-                    HStack {
-                        Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(friend.name)
-                            Text(phoneText(friend.number)).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Remove") { feedback.submit(.removeFriend(friend.id), key: "list") }
-                    }
-                }
-                ForEach(adding, id: \.0.id) { pending, friend in
-                    HStack {
-                        Image(systemName: "person.crop.circle.badge.clock").foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(friend.name)
-                            Text("\(phoneText(friend.number)) · \(When.waits(pending).capitalizedFirst)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Call Off") { vice.cancelPending(pending.id) }
-                    }
-                }
-                if vice.config.friends.isEmpty, adding.isEmpty {
-                    Text("No friends yet.").foregroundStyle(.secondary)
-                }
-                ErrorLine(feedback["list"])
-            } header: {
-                Text("Who can unlock")
-            }
-
-            Section {
-                TextField("Name", text: $name, prompt: Text("Jordan"))
-                TextField("Number", text: $number, prompt: Text("(415) 555-0132"))
-                    .onSubmit(add)
+        Section {
+            ForEach(vice.config.friends) { friend in
                 HStack {
-                    Spacer()
-                    Button("Add", action: add)
-                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty
-                            || number.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                ErrorLine(feedback["add"])
-                NoteLine(feedback.notes["add"])
-            } header: {
-                Text("Add a friend")
-            } footer: {
-                Text("The number your friend texts from. Include the area code, or + and the country code outside the US and Canada. The friend can unlock once a day has passed.")
-            }
-
-            Section {
-                if let problem = vice.messagesProblem {
-                    LabeledContent {
-                        Button("Open Full Disk Access") { NSWorkspace.shared.open(PeopleImporter.fullDiskAccessSettings) }
-                    } label: {
-                        Label(problem, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(friend.name)
+                        Text(phoneText(friend.number)).font(.caption).foregroundStyle(.secondary)
                     }
-                } else {
-                    Label("Focus Guard can read Messages, so it will see a reply.", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                    Spacer()
+                    Button("Remove") { feedback.submit(.removeFriend(friend.id), key: "list") }
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("A request reads:")
-                        .foregroundStyle(.secondary)
-                    Text("“\(FriendRequest.messageText(person: vice.personName, categoryTitle: ViceCategory.entertainment.title, minutes: 60))”")
+            }
+            ForEach(adding, id: \.0.id) { pending, friend in
+                HStack {
+                    Image(systemName: "person.crop.circle.badge.clock").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(friend.name)
+                        Text("\(phoneText(friend.number)) · \(When.waits(pending).capitalizedFirst)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Call Off") { vice.cancelPending(pending.id) }
+                }
+            }
+            if vice.config.friends.isEmpty, adding.isEmpty {
+                Text("No friends yet.").foregroundStyle(.secondary)
+            }
+            ErrorLine(feedback["list"])
+
+            HStack {
+                TextField("Name", text: $name, prompt: Text("A friend's name"))
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
+                TextField("Number", text: $number, prompt: Text("Number, like (415) 555-0132"))
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
+                    .onSubmit(add)
+                Button("Add Friend", action: add)
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty
+                        || number.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            ErrorLine(feedback["add"])
+            NoteLine(feedback.notes["add"])
+
+            if let problem = vice.messagesProblem {
+                LabeledContent {
+                    Button("Open Full Disk Access") { NSWorkspace.shared.open(PeopleImporter.fullDiskAccessSettings) }
+                } label: {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .font(.callout)
-            } header: {
-                Text("Messages")
-            } footer: {
-                Text("Only a reply of YES and nothing more counts, and only within 15 minutes of the text.")
+            } else {
+                Label("Focus Guard can read Messages, so it will see a reply.", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
             }
+            NamedDisclosure("What a request says", name: "friend-request") {
+                Text("“\(FriendRequest.messageText(person: vice.personName, categoryTitle: ViceCategory.entertainment.title, minutes: 60))”")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Fine("Only a reply of YES and nothing more counts, and only within 15 minutes of the text.")
+            }
+        } header: {
+            Text("Friends")
+        } footer: {
+            Text("A friend approves an unlock by replying YES to a text Focus Guard sends from this Mac. Give the number your friend texts from, with the area code, or + and the country code outside the US and Canada. Your own number can't be added. Adding a friend takes a day. Removing one applies now.")
         }
-        .formStyle(.grouped)
-        .onAppear { vice.checkMessages() }
     }
 
     private func add() {

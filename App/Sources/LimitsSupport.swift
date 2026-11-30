@@ -9,13 +9,24 @@ final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
 
     @Published var selection: SettingsView.Selection? = .setup
-    /// Items whose rows are open in a limits pane.
+    /// Rows and groups that are open: an item's id, or a group's name such
+    /// as "pass-rules:games".
     @Published var expanded: Set<String> = []
+    /// A part of the pane on show to bring into view: "friends".
+    @Published var anchor: String?
     /// True once something other than the window's first look chose a pane.
     private(set) var chosen = false
 
     func show(_ pane: SettingsView.Selection) {
         selection = pane
+        anchor = nil
+        chosen = true
+    }
+
+    /// The friends list, which is the last part of the Passes pane.
+    func showFriends() {
+        selection = .passes
+        anchor = "friends"
         chosen = true
     }
 
@@ -110,6 +121,8 @@ enum LimitScope: Equatable {
     case standalone
     case friends
     case profile(String)
+    /// The model that judges searches and Reddit pages.
+    case model
 }
 
 extension ViceEdit {
@@ -124,8 +137,10 @@ extension ViceEdit {
              .setLeadMinutes(let category, _), .setMaxBookedMinutes(let category, _),
              .setMaxFriendMinutes(let category, _), .setFriendUnlock(let category, _):
             return .category(category)
-        case .setAdultOn, .setThreshold, .setPolicy, .setModel, .setJudgesLeisure:
+        case .setAdultOn:
             return .category(.adult)
+        case .setThreshold, .setPolicy, .setModel, .setJudgesLeisure:
+            return .model
         case .addItem(let item):
             return item.category.map(LimitScope.category) ?? .standalone
         case .removeItem(let id), .renameItem(let id, _), .setItemLimit(let id, _),
@@ -412,6 +427,8 @@ struct WindowAdder: View {
 /// One blocked time, with Remove, or the line saying its removal waits.
 struct WindowRow: View {
     let window: DayWindow
+    /// Said before the time where no heading does: "Blocked".
+    var prefix = ""
     let removal: PendingEdit?
     let onRemove: () -> Void
 
@@ -419,7 +436,7 @@ struct WindowRow: View {
         HStack {
             Image(systemName: "clock").foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
-                Text(window.text)
+                Text(prefix.isEmpty ? window.text : "\(prefix) \(window.text)")
                 if let removal {
                     Text("Removal \(When.waits(removal))").font(.caption).foregroundStyle(.secondary)
                 }
@@ -484,14 +501,14 @@ struct AppAddMenu: View {
     }
 }
 
-/// The changes waiting that concern one pane, each with the time it applies
-/// and a way to call it off.
+/// The changes that are waiting, each with the time it applies and a way to
+/// call it off. With a scope, only that pane's. With none, all of them.
 struct WaitingSection: View {
-    let scope: LimitScope
+    var scope: LimitScope?
     @ObservedObject private var vice = ViceController.shared
 
     var body: some View {
-        let list = vice.state.pending.filter { $0.edit.scope(in: vice.config) == scope }
+        let list = vice.state.pending.filter { scope == nil || $0.edit.scope(in: vice.config) == scope }
         if !list.isEmpty {
             Section {
                 ForEach(list) { pending in
@@ -514,4 +531,48 @@ struct WaitingSection: View {
             }
         }
     }
+}
+
+/// A group that opens and closes, whose state is kept by name so a link or
+/// a test can open it.
+struct NamedDisclosure<Content: View>: View {
+    let title: String
+    let name: String
+    @ObservedObject private var router = SettingsRouter.shared
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String, name: String, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.name = name
+        self.content = content
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: router.isExpanded(name)) {
+            VStack(alignment: .leading, spacing: 10) { content() }
+                .padding(.vertical, 6)
+        } label: {
+            Text(title)
+        }
+    }
+}
+
+/// A line of explanation inside a pane: what a footer says, kept short.
+struct Fine: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+enum Rule {
+    /// The one rule every change follows, said once per pane.
+    static let line = "A change that tightens applies now. One that loosens waits 24 hours."
+    static let passes = "A change that tightens applies now. One that loosens waits 24 hours, and more passes a week waits 7 days."
 }

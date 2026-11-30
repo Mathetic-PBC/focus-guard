@@ -379,13 +379,18 @@ window to a file, which is how the drafts screens are checked without getting
 in the way of whoever is using the Mac.
 
 The settings window is checked the same way. `settings-pane:<name>` chooses a
-pane (`setup`, `social`, `entertainment`, `games`, `adult`, `other`, `passes`,
-`friends`, `review`, or `profile:<id>`), `settings-expand:<item id>` opens an item's row,
+pane (`today`, `setup`, `social`, `entertainment`, `games`, `adult`, `other`,
+`passes`, `friends`, `model`, `review`, or `profile:<id>`; `friends` is the
+last part of the passes pane and is scrolled to). `settings-expand:<name>`
+opens an item's row by its id, or a folded group by its name
+(`pass-rules:<category>`, `adult-what`, `model-wording`, `friend-request`,
+`setup-builtin`, `connect:<profile id>`, `hold:<profile id>`).
 `settings-size:<w>x<h>` and `settings-scroll:<y>` bring a long pane into view,
 and `settings-shot:<path>` writes the picture. Every debug build that is
 running hears every command, so prefer `settings-shot:` to `snapshot:` when
-another may be running: only a build that knows the command answers it. The
-sidebar draws nothing into these pictures on macOS 27.
+another may be running: only a build that knows the command answers it. In a
+headless run the sidebar is laid out as a plain column so that it shows in
+these pictures: its real see-through material draws nothing into them.
 
 ## License
 

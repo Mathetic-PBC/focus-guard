@@ -43,10 +43,12 @@ struct ItemRow: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name)
-                Text(contents)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                if let contents {
+                    Text(contents)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
             }
             Spacer()
             trailing
@@ -57,27 +59,44 @@ struct ItemRow: View {
     private var trailing: some View {
         if let removal {
             Text("Removal \(When.waits(removal))").font(.caption).foregroundStyle(.secondary)
-        } else if let block = vice.snapshot.tracked.first(where: { $0.itemID == item.id })?.block {
-            Label("Blocked", systemImage: "lock.fill")
-                .font(.caption)
-                .foregroundStyle(.orange)
-                .help(block.reason)
         } else {
-            Text("\(When.minutes(ViceEngine.used(item, state: vice.state))) today")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+            HStack(spacing: 6) {
+                // The pane's first line says when the whole category is
+                // blocked. A lock here is for a rule of the item's own.
+                if let block = vice.snapshot.tracked.first(where: { $0.itemID == item.id })?.block,
+                   standalone || block.title != item.category?.title {
+                    Image(systemName: "lock.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .help(block.reason)
+                        .accessibilityLabel("Blocked: \(block.reason)")
+                }
+                // Time is shown once there is some: a list of zeroes says nothing.
+                let seconds = ViceEngine.used(item, state: vice.state)
+                if seconds >= 60 {
+                    Text("\(When.minutes(seconds)) today")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
         }
     }
 
-    /// "netflix.com, Netflix · 30 min a day · blocked 10 pm–7 am"
-    private var contents: String {
+    /// "netflix.com, Netflix · 30 min a day · blocked 10 pm–7 am". Nil when
+    /// the item is one site under its own name with no rules, which the name
+    /// already says.
+    private var contents: String? {
         var parts: [String] = []
         let things = item.sites + item.apps.map(\.name)
-        parts.append(things.isEmpty ? "Nothing in it yet" : things.joined(separator: ", "))
+        if things.isEmpty {
+            parts.append("Nothing in it yet")
+        } else if things != [item.name] {
+            parts.append(things.joined(separator: ", "))
+        }
         if let limit = item.limitMinutes { parts.append(limit == 0 ? "always blocked" : "\(limit) min a day") }
         if !item.cliffs.isEmpty { parts.append("blocked " + item.cliffs.map(\.text).joined(separator: ", ")) }
-        return parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     // MARK: Open
@@ -85,7 +104,7 @@ struct ItemRow: View {
     /// Open, the row is one block, laid out here: a grouped form draws what
     /// is inside a disclosure group as a single cell.
     private var details: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             LabeledContent("Name") {
                 HStack(spacing: 6) {
                     if name.trimmingCharacters(in: .whitespaces) != item.name {
@@ -99,7 +118,6 @@ struct ItemRow: View {
                 }
             }
 
-            Divider()
             Heading("Websites")
             ForEach(item.sites, id: \.self) { site in
                 let waiting = vice.waiting(.removeItemSite(item.id, site))
@@ -111,13 +129,14 @@ struct ItemRow: View {
                 }
             }
             HStack {
-                TextField("Add website", text: $newSite, prompt: Text("example.com"))
+                TextField("Add website", text: $newSite, prompt: Text("Add a website, like example.com"))
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
                     .onSubmit(addSites)
                 Button("Add", action: addSites)
                     .disabled(newSite.trimmingCharacters(in: .whitespaces).isEmpty)
             }
 
-            Divider()
             Heading("Apps")
             ForEach(item.apps) { app in
                 ThingRow(
@@ -131,7 +150,6 @@ struct ItemRow: View {
                 for app in apps { feedback.submit(.addItemApp(item.id, app), key: key) }
             }
 
-            Divider()
             LabeledContent(standalone ? "Daily limit" : "Its own daily limit") {
                 NumberEntry(
                     value: item.limitMinutes, unit: "min", allowsNone: true, width: 70,
@@ -145,7 +163,6 @@ struct ItemRow: View {
                 Text(usedText).monospacedDigit()
             }
 
-            Divider()
             Heading(standalone ? "Blocked times" : "Its own blocked times")
             ForEach(item.cliffs, id: \.self) { window in
                 WindowRow(window: window, removal: vice.waiting(.removeItemCliff(item.id, window))) {
@@ -158,7 +175,6 @@ struct ItemRow: View {
 
             ErrorLine(feedback[key])
 
-            Divider()
             HStack {
                 if let removal {
                     WaitLine("Removal of \(item.name) \(When.waits(removal))")
@@ -244,37 +260,141 @@ private struct ThingRow: View {
 
 // MARK: - Sections shared by the category panes
 
-/// A category's blocked times.
-struct CategoryCliffsSection: View {
+/// A category's rules in a few rows: the daily limit, blocked times and
+/// passes. What is rarely touched about passes opens from a row of its own.
+struct CategoryRulesSection: View {
     let category: ViceCategory
     @ObservedObject var feedback: EditFeedback
     @ObservedObject private var vice = ViceController.shared
-    var footer: String?
+    @ObservedObject private var router = SettingsRouter.shared
 
     var body: some View {
-        let cliffs = vice.config[category].cliffs
+        let rules = vice.config[category]
+        let used = ViceEngine.used(category, config: vice.config, state: vice.state)
         Section {
-            ForEach(cliffs, id: \.self) { window in
-                WindowRow(window: window, removal: vice.waiting(.removeCategoryCliff(category, window))) {
+            // The daily limit.
+            if category == .adult {
+                LabeledContent("Daily limit", value: "Always blocked without a pass")
+            } else {
+                LabeledContent("Minutes a day") {
+                    HStack(spacing: 10) {
+                        Text(rules.limitMinutes.flatMap { $0 > 0 ? "\(used / 60) of \($0) used today" : nil } ?? "\(When.minutes(used)) used today")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        NumberEntry(
+                            value: rules.limitMinutes, unit: "min", allowsNone: true, width: 70,
+                            onSet: { feedback.submit(.setCategoryLimit(category, $0), key: "limit") },
+                            onBad: { feedback.fail("limit", $0) })
+                    }
+                }
+                if let pending = vice.waiting(.setCategoryLimit(category, nil)),
+                   case .setCategoryLimit(_, let new) = pending.edit {
+                    WaitLine("\(new.map { "\($0) min" } ?? "No limit") \(When.waits(pending))")
+                }
+                ErrorLine(feedback["limit"])
+            }
+
+            // Blocked times.
+            ForEach(rules.cliffs, id: \.self) { window in
+                WindowRow(window: window, prefix: "Blocked", removal: vice.waiting(.removeCategoryCliff(category, window))) {
                     feedback.submit(.removeCategoryCliff(category, window), key: "cliffs")
                 }
             }
-            if cliffs.isEmpty {
-                Text("None").foregroundStyle(.secondary)
-            }
-            WindowAdder { window in
+            WindowAdder(title: rules.cliffs.isEmpty ? "Blocked times" : "Add blocked time") { window in
                 feedback.submit(.addCategoryCliff(category, window), key: "cliffs")
             }
             ErrorLine(feedback["cliffs"])
+
+            // Passes.
+            LabeledContent("Passes a week") {
+                HStack(spacing: 10) {
+                    if rules.passesPerWeek > 0 || vice.remaining(category) > 0 {
+                        Text("\(vice.remaining(category)) of \(rules.passesPerWeek) left this week")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    NumberEntry(
+                        value: rules.passesPerWeek, unit: "",
+                        onSet: { submit(.setPassesPerWeek(category, $0 ?? 0), "passes") },
+                        onBad: { feedback.fail("passes", $0) })
+                }
+            }
+            if let pending = vice.waiting(.setPassesPerWeek(category, 0)), case .setPassesPerWeek(_, let new) = pending.edit {
+                WaitLine("\(new) a week \(When.waits(pending))")
+            }
+            ErrorLine(feedback["passes"])
+
+            NamedDisclosure("Pass rules", name: "pass-rules:\(category.rawValue)") {
+                LabeledContent("Notice needed to book") {
+                    NumberEntry(
+                        value: rules.leadMinutes, unit: rules.leadMinutes == 60 ? "hour" : "hours", scale: 60,
+                        onSet: { submit(.setLeadMinutes(category, $0 ?? 0), "lead") },
+                        onBad: { feedback.fail("lead", $0) })
+                }
+                if let pending = vice.waiting(.setLeadMinutes(category, 0)), case .setLeadMinutes(_, let new) = pending.edit {
+                    WaitLine("\(ViceEngine.leadText(new)) notice \(When.waits(pending))")
+                }
+                ErrorLine(feedback["lead"])
+
+                LabeledContent("Longest booked pass") {
+                    NumberEntry(
+                        value: rules.maxBookedMinutes, unit: "min",
+                        onSet: { submit(.setMaxBookedMinutes(category, $0 ?? 0), "booked") },
+                        onBad: { feedback.fail("booked", $0) })
+                }
+                if let pending = vice.waiting(.setMaxBookedMinutes(category, 0)), case .setMaxBookedMinutes(_, let new) = pending.edit {
+                    WaitLine("\(new) min \(When.waits(pending))")
+                }
+                ErrorLine(feedback["booked"])
+
+                Toggle("A friend can unlock this", isOn: Binding(
+                    get: { rules.friendUnlock },
+                    set: { submit(.setFriendUnlock(category, $0), "friendUnlock") }))
+                if let pending = vice.waiting(.setFriendUnlock(category, true)), case .setFriendUnlock(_, let on) = pending.edit {
+                    WaitLine("Switching it \(on ? "on" : "off") \(When.waits(pending))")
+                }
+                ErrorLine(feedback["friendUnlock"])
+
+                LabeledContent("Longest friend unlock") {
+                    NumberEntry(
+                        value: rules.maxFriendMinutes, unit: "min",
+                        onSet: { submit(.setMaxFriendMinutes(category, $0 ?? 0), "friendMax") },
+                        onBad: { feedback.fail("friendMax", $0) })
+                }
+                .disabled(!rules.friendUnlock)
+                if let pending = vice.waiting(.setMaxFriendMinutes(category, 0)), case .setMaxFriendMinutes(_, let new) = pending.edit {
+                    WaitLine("\(new) min \(When.waits(pending))")
+                }
+                ErrorLine(feedback["friendMax"])
+            }
+
+            HStack {
+                Spacer()
+                Button("Book a Pass or Ask a Friend…") { router.show(.passes) }
+            }
         } header: {
-            Text("Blocked times")
+            Text("Rules")
         } footer: {
-            Text(footer ?? "\(category.title) can't be opened at these times without a pass. A time that ends before it starts runs past midnight. Adding one applies now. Removing one waits 24 hours.")
+            Text(footer)
         }
+    }
+
+    private var footer: String {
+        switch category {
+        case .adult:
+            return "Adult is blocked at every hour without a pass, so a blocked time only changes the reason the block page gives. \(Rule.passes)"
+        default:
+            return "Time on everything in \(category.title) counts together. 0 minutes blocks it unless a pass is active. A blocked time that ends before it starts runs past midnight. \(Rule.passes)"
+        }
+    }
+
+    private func submit(_ edit: ViceEdit, _ key: String) {
+        feedback.submit(edit, key: key)
     }
 }
 
-/// What is in a category, with one-step adding of a site or an app.
+/// What is in a category. Adding is at the top, so a long list never has to
+/// be scrolled past to reach it, and a long list can be filtered.
 struct CategoryItemsSection: View {
     let category: ViceCategory
     var title = "Sites and apps"
@@ -282,33 +402,54 @@ struct CategoryItemsSection: View {
     @ObservedObject var feedback: EditFeedback
     @ObservedObject private var vice = ViceController.shared
     @State private var newSites = ""
+    @State private var filter = ""
+
+    /// A list longer than this gets a filter field.
+    private static let filterAbove = 8
 
     var body: some View {
         let items = vice.config.items(in: category)
+        let wanted = filter.trimmingCharacters(in: .whitespaces).lowercased()
+        let shown = wanted.isEmpty ? items : items.filter { item in
+            ([item.name] + item.sites + item.apps.map(\.name)).contains { $0.lowercased().contains(wanted) }
+        }
         Section {
-            ForEach(items) { item in
-                ItemRow(item: item, feedback: feedback)
-            }
-            if items.isEmpty {
-                Text("Nothing in \(category.title) yet.").foregroundStyle(.secondary)
-            }
             HStack {
-                TextField("Add websites", text: $newSites, prompt: Text(category.example))
+                TextField("Add websites", text: $newSites, prompt: Text("Add websites, like \(category.example)"))
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
                     .onSubmit(addSites)
                 Button("Add", action: addSites)
                     .disabled(newSites.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            AppAddMenu(exclude: Set(vice.config.items.flatMap(\.apps).map(\.bundleID))) { apps in
-                feedback.clear("add")
-                for app in apps {
-                    feedback.submit(.addItem(ViceItem(name: app.name, category: category, apps: [app])), key: "add")
+                AppAddMenu(exclude: Set(vice.config.items.flatMap(\.apps).map(\.bundleID))) { apps in
+                    feedback.clear("add")
+                    for app in apps {
+                        feedback.submit(.addItem(ViceItem(name: app.name, category: category, apps: [app])), key: "add")
+                    }
                 }
             }
             ErrorLine(feedback["add"])
+            if items.count > Self.filterAbove {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Filter", text: $filter, prompt: Text("Filter these \(items.count)"))
+                        .labelsHidden()
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            ForEach(shown) { item in
+                ItemRow(item: item, feedback: feedback)
+                    .listRowSeparator(.hidden)
+            }
+            if items.isEmpty {
+                Text("Nothing in \(category.title) yet.").foregroundStyle(.secondary)
+            } else if shown.isEmpty {
+                Text("Nothing matches “\(filter)”.").foregroundStyle(.secondary)
+            }
         } header: {
-            Text(title)
+            Text(items.isEmpty ? title : "\(title) · \(items.count)")
         } footer: {
-            Text(footer ?? "Each counts toward \(category.title)'s limit. Several sites can be typed at once, separated by spaces or commas. Open one to rename it, add to it, or give it a limit or blocked times of its own. Removing one waits 24 hours.")
+            Text(footer ?? "Several sites can be typed at once. Open one to rename it, add to it, or give it a limit or blocked times of its own.")
         }
     }
 
@@ -332,89 +473,6 @@ struct CategoryItemsSection: View {
         }
         if !already.isEmpty, feedback["add"] == nil { feedback.fail("add", already.joined(separator: " ")) }
         newSites = ""
-    }
-}
-
-/// How passes work for a category.
-struct PassRulesSection: View {
-    let category: ViceCategory
-    @ObservedObject var feedback: EditFeedback
-    @ObservedObject private var vice = ViceController.shared
-    @ObservedObject private var router = SettingsRouter.shared
-
-    var body: some View {
-        let rules = vice.config[category]
-        Section {
-            LabeledContent("Left this week") {
-                Text("\(vice.remaining(category)) of \(rules.passesPerWeek)").monospacedDigit()
-            }
-
-            LabeledContent("Passes a week") {
-                NumberEntry(
-                    value: rules.passesPerWeek, unit: "",
-                    onSet: { submit(.setPassesPerWeek(category, $0 ?? 0), "passes") },
-                    onBad: { feedback.fail("passes", $0) })
-            }
-            if let pending = vice.waiting(.setPassesPerWeek(category, 0)), case .setPassesPerWeek(_, let new) = pending.edit {
-                WaitLine("\(new) a week \(When.waits(pending))")
-            }
-            ErrorLine(feedback["passes"])
-
-            LabeledContent("Notice needed to book") {
-                NumberEntry(
-                    value: rules.leadMinutes, unit: rules.leadMinutes == 60 ? "hour" : "hours", scale: 60,
-                    onSet: { submit(.setLeadMinutes(category, $0 ?? 0), "lead") },
-                    onBad: { feedback.fail("lead", $0) })
-            }
-            if let pending = vice.waiting(.setLeadMinutes(category, 0)), case .setLeadMinutes(_, let new) = pending.edit {
-                WaitLine("\(ViceEngine.leadText(new)) notice \(When.waits(pending))")
-            }
-            ErrorLine(feedback["lead"])
-
-            LabeledContent("Longest booked pass") {
-                NumberEntry(
-                    value: rules.maxBookedMinutes, unit: "min",
-                    onSet: { submit(.setMaxBookedMinutes(category, $0 ?? 0), "booked") },
-                    onBad: { feedback.fail("booked", $0) })
-            }
-            if let pending = vice.waiting(.setMaxBookedMinutes(category, 0)), case .setMaxBookedMinutes(_, let new) = pending.edit {
-                WaitLine("\(new) min \(When.waits(pending))")
-            }
-            ErrorLine(feedback["booked"])
-
-            Toggle("A friend can unlock this", isOn: Binding(
-                get: { rules.friendUnlock },
-                set: { submit(.setFriendUnlock(category, $0), "friendUnlock") }))
-            if let pending = vice.waiting(.setFriendUnlock(category, true)), case .setFriendUnlock(_, let on) = pending.edit {
-                WaitLine("Switching it \(on ? "on" : "off") \(When.waits(pending))")
-            }
-            ErrorLine(feedback["friendUnlock"])
-
-            LabeledContent("Longest friend unlock") {
-                NumberEntry(
-                    value: rules.maxFriendMinutes, unit: "min",
-                    onSet: { submit(.setMaxFriendMinutes(category, $0 ?? 0), "friendMax") },
-                    onBad: { feedback.fail("friendMax", $0) })
-            }
-            .disabled(!rules.friendUnlock)
-            if let pending = vice.waiting(.setMaxFriendMinutes(category, 0)), case .setMaxFriendMinutes(_, let new) = pending.edit {
-                WaitLine("\(new) min \(When.waits(pending))")
-            }
-            ErrorLine(feedback["friendMax"])
-
-            HStack {
-                Spacer()
-                Button("Book a Pass or Ask a Friend…") { router.show(.passes) }
-            }
-        } header: {
-            Text("Passes")
-        } footer: {
-            Text("A pass opens \(category.title) for a while, past its limit and blocked times. Book one at least the notice ahead, for today or tomorrow, or ask a friend to text back YES. Fewer passes, more notice, shorter passes and friend unlock off apply now. More passes a week wait 7 days. Other changes that loosen wait 24 hours.")
-        }
-    }
-
-    private func submit(_ edit: ViceEdit, _ key: String) {
-        feedback.submit(edit, key: key)
     }
 }
 
