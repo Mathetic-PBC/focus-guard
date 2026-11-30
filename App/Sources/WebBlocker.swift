@@ -162,6 +162,7 @@ final class WebBlocker {
                 if parked.count > 500 { parked = [place: address] }
                 destination = HoldPage.address(for: address)
             case .release(let original):
+                Log.write("web: released \(URLComponents(string: original)?.host ?? original) in \(bundleID): the model has read it")
                 destination = original
             }
             let redirect = Browsers.redirectScript(
