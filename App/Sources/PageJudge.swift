@@ -175,7 +175,13 @@ final class PageJudge: ObservableObject {
                 }
             }
             DispatchQueue.main.async { [weak self] in
-                if verdict != nil { self?.answeredSinceSizeCheck = true }
+                if verdict != nil, let self {
+                    self.answeredSinceSizeCheck = true
+                    // The first answer after the model loaded: its size is
+                    // read now, before the pages that follow have added to
+                    // it, so that growth is measured from where it started.
+                    if self.upkeep.smallest == nil, !self.checkingSize { self.checkSize(settings) }
+                }
                 completion(verdict, trouble)
             }
         }.resume()
