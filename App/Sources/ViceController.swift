@@ -333,7 +333,7 @@ final class ViceController: ObservableObject {
     }
 
     /// Whether replies can be read at all, and which handles are this Mac's
-    /// own. Asked at start and whenever the Friends pane opens.
+    /// own. Asked at start and whenever the Passes & Friends pane opens.
     func checkMessages() {
         let url = Paths.chatDB
         background.async {
