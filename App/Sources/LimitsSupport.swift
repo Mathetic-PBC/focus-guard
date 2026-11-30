@@ -124,7 +124,7 @@ extension ViceEdit {
              .setLeadMinutes(let category, _), .setMaxBookedMinutes(let category, _),
              .setMaxFriendMinutes(let category, _), .setFriendUnlock(let category, _):
             return .category(category)
-        case .setAdultOn, .setThreshold, .setPolicy, .setModel:
+        case .setAdultOn, .setThreshold, .setPolicy, .setModel, .setJudgesLeisure:
             return .category(.adult)
         case .addItem(let item):
             return item.category.map(LimitScope.category) ?? .standalone

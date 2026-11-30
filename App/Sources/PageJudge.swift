@@ -10,7 +10,7 @@ import FocusGuardCore
 /// so a page that hasn't been judged yet is left alone and asked about in the
 /// background. The verdict is there by the next look or the one after.
 @MainActor
-final class AdultJudge: ObservableObject {
+final class PageJudge: ObservableObject {
     /// One sentence when the model can't be relied on. Nil while it answers.
     @Published private(set) var problem: String?
 

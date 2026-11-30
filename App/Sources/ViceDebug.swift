@@ -32,7 +32,7 @@ enum ViceDebug {
                 + "hosts=\(snapshot.networkHosts) apps=\(snapshot.blockedApps.sorted()) blocked=\(blocked) "
                 + "usage=\(vice.state.usage.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }) "
                 + "passes=\(vice.state.passes.count) waiting=\(vice.state.pending.map(\.summary)) "
-                + "model=\(vice.adult.problem ?? "up")")
+                + "model=\(vice.judge.problem ?? "up")")
         case "limits-import":
             // "limits-import:<base64url>" stages a list exactly as the link
             // focusguard://import?d=<base64url> does. A debug build answers

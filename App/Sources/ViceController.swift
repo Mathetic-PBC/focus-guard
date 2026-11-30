@@ -22,7 +22,7 @@ final class ViceController: ObservableObject {
     /// Moves once a minute, so that times left and passes redraw.
     @Published private(set) var minute = Date()
 
-    let adult = AdultJudge()
+    let judge = PageJudge()
 
     /// Called when what is blocked may have changed. `newBlock` is true when
     /// something that was open has just closed, which is the moment to look
@@ -55,7 +55,7 @@ final class ViceController: ObservableObject {
     func start() {
         let rules = config.items.count
         Log.write("limits: \(rules) item(s), adult \(config.adultOn ? "on" : "off"), \(state.pending.count) change(s) waiting, \(state.passes.count) pass(es)")
-        adult.start()
+        judge.start()
         refresh(now: Date())
         checkMessages()
     }
@@ -116,7 +116,7 @@ final class ViceController: ObservableObject {
         if mustSave || (unsavedUsage && now.timeIntervalSince(lastSave) > 20) { saveState() }
 
         refresh(now: now)
-        adult.tick(locked: snapshot.adultLocked, settings: config.classifier, now: now)
+        judge.tick(locked: snapshot.adultLocked, settings: config.classifier, now: now)
     }
 
     /// Works out afresh what is blocked, and tells the blockers if it changed.
@@ -155,7 +155,7 @@ final class ViceController: ObservableObject {
             return PageBlock(host: host, reason: block.reason)
         }
         guard snapshot.adultLocked, let base = snapshot.adultBlock else { return nil }
-        guard let reason = adult.reasonToBlock(address, settings: config.classifier, locked: base.reason) else { return nil }
+        guard let reason = judge.reasonToBlock(address, settings: config.classifier, locked: base.reason) else { return nil }
         return PageBlock(host: host, reason: reason)
     }
 

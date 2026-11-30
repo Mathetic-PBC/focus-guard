@@ -147,7 +147,7 @@ private struct Bullet: View {
 private struct ClassifierSection: View {
     @ObservedObject var feedback: EditFeedback
     @ObservedObject private var vice = ViceController.shared
-    @ObservedObject private var adult = ViceController.shared.adult
+    @ObservedObject private var judge = ViceController.shared.judge
 
     @State private var bar: Double
     @State private var model: String
@@ -168,7 +168,7 @@ private struct ClassifierSection: View {
     var body: some View {
         Section {
             LabeledContent("Status") {
-                if let problem = adult.problem {
+                if let problem = judge.problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)

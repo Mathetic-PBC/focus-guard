@@ -17,6 +17,10 @@ public struct ClassifierSettings: Codable, Equatable, Sendable {
     public var threshold: Int
     public var notAllowed: String
     public var allowed: String
+    /// Whether searches and Reddit pages are also judged for Social,
+    /// Entertainment and Games while one of those is closed. Adult is judged
+    /// whenever it is locked, whatever this says.
+    public var judgesLeisure: Bool
 
     public static let defaultEndpoint = "http://localhost:11434"
     public static let defaultModel = "gemma4:e4b"
@@ -58,6 +62,7 @@ public struct ClassifierSettings: Codable, Equatable, Sendable {
         threshold = Self.defaultThreshold
         notAllowed = Self.defaultNotAllowed
         allowed = Self.defaultAllowed
+        judgesLeisure = true
     }
 
     /// A saved copy missing a field (an older version wrote it) takes the
@@ -70,6 +75,7 @@ public struct ClassifierSettings: Codable, Equatable, Sendable {
         threshold = try values.decodeIfPresent(Int.self, forKey: .threshold) ?? threshold
         notAllowed = try values.decodeIfPresent(String.self, forKey: .notAllowed) ?? notAllowed
         allowed = try values.decodeIfPresent(String.self, forKey: .allowed) ?? allowed
+        judgesLeisure = try values.decodeIfPresent(Bool.self, forKey: .judgesLeisure) ?? judgesLeisure
     }
 
     /// Changes whenever anything that can change a verdict does: the model,

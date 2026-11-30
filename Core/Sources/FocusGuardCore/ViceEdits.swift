@@ -34,6 +34,9 @@ public enum ViceEdit: Codable, Equatable, Sendable {
     case setThreshold(Int)
     case setPolicy(notAllowed: String, allowed: String)
     case setModel(String)
+    /// Whether the model also judges searches and Reddit pages for Social,
+    /// Entertainment and Games.
+    case setJudgesLeisure(Bool)
 
     case addLockWindow(profileID: String, LockWindow)
     case removeLockWindow(profileID: String, windowID: String)
@@ -164,6 +167,9 @@ public enum ViceEdits {
             return notAllowed == config.classifier.notAllowed && allowed == config.classifier.allowed ? .neutral : .looser
         case .setModel(let model):
             return model == config.classifier.model ? .neutral : .looser
+        case .setJudgesLeisure(let on):
+            if on == config.classifier.judgesLeisure { return .neutral }
+            return on ? .tighter : .looser
 
         case .addLockWindow(let profileID, let window):
             guard let profile = profiles.first(where: { $0.id == profileID }),
@@ -327,6 +333,8 @@ public enum ViceEdits {
             config.classifier.allowed = allowed
         case .setModel(let model):
             config.classifier.model = model
+        case .setJudgesLeisure(let on):
+            config.classifier.judgesLeisure = on
 
         case .addLockWindow(let profileID, let window):
             guard let index = profiles.firstIndex(where: { $0.id == profileID }),
@@ -369,6 +377,7 @@ public enum ViceEdits {
         case .setThreshold: return "threshold"
         case .setPolicy: return "policy"
         case .setModel: return "model"
+        case .setJudgesLeisure: return "judgesleisure"
         case .addLockWindow(let profileID, let window): return "lock:\(profileID):\(window.id)"
         case .removeLockWindow(let profileID, let windowID): return "lock:\(profileID):\(windowID)"
         }
@@ -434,6 +443,8 @@ public enum ViceEdits {
             return "New wording for what the classifier allows"
         case .setModel(let model):
             return "Classifier model: \(config.classifier.model) → \(model)"
+        case .setJudgesLeisure(let on):
+            return "Judging searches for Social, Entertainment and Games: \(on ? "on" : "off")"
         case .addLockWindow(let profileID, let window):
             return "\(profile(profileID)): lock \(DayWindow(start: window.start, end: window.end).text) for \(DurationText.spoken(minutes: window.lockMinutes))"
         case .removeLockWindow(let profileID, let windowID):

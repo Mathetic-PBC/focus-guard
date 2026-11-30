@@ -380,10 +380,10 @@ struct MenuLabel: View {
     @ObservedObject private var session = SessionController.shared
     /// The classifier not answering is shown in the icon: what it would
     /// judge is blocked until it answers again.
-    @ObservedObject private var adult = ViceController.shared.adult
+    @ObservedObject private var judge = ViceController.shared.judge
 
     var body: some View {
-        let warn = adult.problem != nil
+        let warn = judge.problem != nil
         let note = warn ? ", the classifier isn't answering" : ""
         switch session.state {
         case .idle:
@@ -406,7 +406,7 @@ struct MenuContent: View {
     @ObservedObject private var session = SessionController.shared
     @ObservedObject private var drafts = DraftsModel.shared
     @ObservedObject private var vice = ViceController.shared
-    @ObservedObject private var adult = ViceController.shared.adult
+    @ObservedObject private var judge = ViceController.shared.judge
 
     var body: some View {
         switch session.state {
@@ -450,7 +450,7 @@ struct MenuContent: View {
             .filter { vice.config[$0].passesPerWeek > 0 }
             .map { "\($0.title) \(vice.remaining($0))" }
         let request = vice.state.request
-        if !open.isEmpty || !booked.isEmpty || !left.isEmpty || request != nil || adult.problem != nil {
+        if !open.isEmpty || !booked.isEmpty || !left.isEmpty || request != nil || judge.problem != nil {
             Divider()
             ForEach(open) { pass in
                 Text("\(pass.category.title) open until \(When.moment(pass.end, now: now))"
@@ -466,7 +466,7 @@ struct MenuContent: View {
                 let remaining = FriendRequest.lifetime - now.timeIntervalSince(request.sentAt)
                 Text("Waiting for \(request.friendName)'s YES, \(When.span(remaining)) left")
             }
-            if let problem = adult.problem {
+            if let problem = judge.problem {
                 Label(problem, systemImage: "exclamationmark.triangle")
             }
         }
