@@ -245,7 +245,9 @@ enum HoldPage {
 
     /// The page offers no way on: Focus Guard moves the tab when there is a
     /// verdict. Reached by Back or Forward it steps back once more, since it
-    /// is a stop on the way and never somewhere to return to.
+    /// is a stop on the way and never somewhere to return to. Left alone for
+    /// half a minute it returns the tab to the page it came from, where the
+    /// rules meet it again within a second.
     private static let html = """
         <!doctype html>
         <html lang="en">
@@ -275,11 +277,19 @@ enum HoldPage {
           const entry = performance.getEntriesByType("navigation")[0];
           if (entry && entry.type === "back_forward") history.back();
           addEventListener("pageshow", (event) => { if (event.persisted) history.back(); });
+          let from = null;
           try {
-            const from = new URL(decodeURIComponent(location.hash.slice(1)));
+            from = new URL(decodeURIComponent(location.hash.slice(1)));
             const query = from.searchParams.get("q");
             document.getElementById("what").textContent = query ? "“" + query + "”" : from.host + from.pathname;
           } catch (error) {}
+          // Focus Guard moves this tab within seconds. If half a minute goes
+          // by and it has not, the tab goes back to where it came from, to be
+          // looked at afresh: there it is blocked, held again or left, as
+          // the verdict by then says. So a tab is never stranded here.
+          if (from && (from.protocol === "https:" || from.protocol === "http:")) {
+            setTimeout(() => { location.replace(from.href); }, 30000);
+          }
           const why = document.getElementById("why");
           setTimeout(() => { why.textContent = "The model is loading. That takes a few seconds after a quiet stretch."; }, 4000);
           setTimeout(() => { why.textContent = "Still waiting for the model. If it is not answering, this page will say so shortly."; }, 20000);
