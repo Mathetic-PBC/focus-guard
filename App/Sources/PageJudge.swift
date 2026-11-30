@@ -1,10 +1,17 @@
 import AppKit
 import FocusGuardCore
 
-/// Answers one question while the Adult category is locked: should this page
-/// be closed. A host on the bundled list is closed outright. A Reddit page or
-/// a page of search results is put to a model running on this Mac, which sees
-/// only words: the subreddit's name, the post's title, the search query.
+/// Answers one question about a page: do the limits close it, for a reason
+/// no list of sites can know. A host on the bundled adult list is closed
+/// outright while Adult is locked. A Reddit page or a page of search results
+/// is put to a model running on this Mac, which sees only words: the
+/// subreddit's name, the post's title, the search query.
+///
+/// The model is asked up to two things about such a page. While Adult is
+/// locked: is this seeking sexual images or video. While Social,
+/// Entertainment or Games is closed: is this a way to play, watch or scroll,
+/// and which. Searching "snake game" plays a game on the results page, on a
+/// site that is on nobody's list of games.
 ///
 /// The model takes a moment, and a tab is looked at again in under a second,
 /// so a page that hasn't been judged yet is left alone and asked about in the
@@ -17,7 +24,7 @@ final class PageJudge: ObservableObject {
     private var hosts: HostSet?
     private var cache = VerdictCache()
     private var health = ClassifierHealth()
-    /// Subjects being judged right now, so each is asked about once.
+    /// Questions being put right now, so each is asked once.
     private var inFlight = Set<String>()
     private var probing = false
     private var lastProbe = Date.distantPast
@@ -26,6 +33,16 @@ final class PageJudge: ObservableObject {
     /// the minute it lasts. Two in a row is the model being down.
     private var failedRounds = 0
     private var everProbed = false
+    /// The questions the last round that passed covered. A verdict on a
+    /// question the model was not checked on is not taken.
+    private var checkedTopics = Set<JudgeTopic>()
+    /// The questions in play at the last tick, for a retry after a failure.
+    private var topics = Set<JudgeTopic>()
+
+    private var upkeep = ModelUpkeep()
+    private var answeredSinceSizeCheck = false
+    private var lastSizeCheck = Date.distantPast
+    private var checkingSize = false
 
     private static let retryAfterFailure: TimeInterval = 15
     private static let downAfter = 2
@@ -63,46 +80,78 @@ final class PageJudge: ObservableObject {
     ///
     /// Only after a failed check does this ask again, every few seconds, so
     /// that pages closed because the model was down reopen soon after it is
-    /// back.
-    func tick(locked: Bool, settings: ClassifierSettings, now: Date) {
-        guard locked, !probing, failedRounds > 0 else { return }
-        if now.timeIntervalSince(lastProbe) >= Self.retryAfterFailure { probe(settings) }
+    /// back. It also looks, now and then after an answer, at how large the
+    /// loaded model has grown.
+    func tick(topics: Set<JudgeTopic>, settings: ClassifierSettings, now: Date) {
+        self.topics = topics
+        if !topics.isEmpty, !probing, failedRounds > 0,
+           now.timeIntervalSince(lastProbe) >= Self.retryAfterFailure {
+            probe(settings, topics)
+        }
+        // Soon after an answer of our own, and otherwise once a minute: the
+        // same model answers for other programs on this Mac (the YouTube
+        // blocker for one), and what they ask adds to the same store.
+        let since = now.timeIntervalSince(lastSizeCheck)
+        let due = answeredSinceSizeCheck ? since >= ModelUpkeep.checkEvery : since >= ModelUpkeep.idleCheckEvery
+        if due, !topics.isEmpty, !checkingSize, !probing, inFlight.isEmpty {
+            checkSize(settings)
+        }
     }
 
-    /// Why a page should be closed, or nil to leave it. `locked` is the line
-    /// shown for a host on the list: what it takes to open the category.
-    func reasonToBlock(_ address: String, settings: ClassifierSettings, locked: String) -> String? {
-        if hosts?.contains(address: address) == true { return locked }
-        if let host = URLComponents(string: address)?.host?.lowercased(),
-           Self.adultSuffixes.contains(where: host.hasSuffix) {
-            return locked
+    /// Why a page should be closed, or nil to leave it. The snapshot says
+    /// which categories are closed at this moment, and in what words.
+    func reasonToBlock(_ address: String, snapshot: ViceSnapshot, settings: ClassifierSettings) -> String? {
+        if snapshot.adultLocked, let locked = snapshot.adultBlock?.reason {
+            if hosts?.contains(address: address) == true { return locked }
+            if let host = URLComponents(string: address)?.host?.lowercased(),
+               Self.adultSuffixes.contains(where: host.hasSuffix) {
+                return locked
+            }
         }
-        guard ClassifierSubject.isJudgedPageType(address) else { return nil }
+        let topics = snapshot.judgedTopics
+        guard !topics.isEmpty, ClassifierSubject.isJudgedPageType(address) else { return nil }
         if problem != nil {
-            return "Adult: the model that judges Reddit and search pages isn't answering, so they are closed until it is back"
+            return "\(Self.closedNames(snapshot)): the model that judges Reddit and search pages isn't answering, so they are closed until it is back"
         }
         guard let subject = ClassifierSubject.from(address) else { return nil }
-        // A verdict already given needs no model.
-        if let verdict = cache.verdict(for: subject, settings: settings) {
-            guard verdict.blocks(threshold: settings.threshold) else { return nil }
-            return "Adult: \(verdict.reason) (\(verdict.confidence)% sure)"
+
+        // A verdict already given needs no model. Adult is looked at first.
+        var unanswered: [JudgeTopic] = []
+        for topic in JudgeTopic.allCases where topics.contains(topic) {
+            guard let verdict = cache.verdict(for: subject, settings: settings, topic: topic) else {
+                unanswered.append(topic)
+                continue
+            }
+            if let block = snapshot.block(for: verdict, threshold: settings.bar(for: topic)) { return block.reason }
         }
+        guard !unanswered.isEmpty else { return nil }
+
         // No verdict is taken from a model that hasn't passed its check
-        // questions in the last two minutes. With something to judge and no
-        // recent check, the check runs first. The page is left as it is for
-        // the seconds that takes, and judged on a later look.
-        if health.probeDue() {
-            if !probing, failedRounds == 0 { probe(settings) }
+        // questions in the last two minutes, on every question in play. With
+        // something to judge and no recent check, the check runs first. The
+        // page is left as it is for the seconds that takes, and judged on a
+        // later look.
+        if health.probeDue() || !topics.isSubset(of: checkedTopics) {
+            if !probing, failedRounds == 0 { probe(settings, topics) }
             return nil
         }
-        judge(subject, settings: settings)
+        for topic in unanswered { judge(subject, settings: settings, topic: topic) }
         return nil
+    }
+
+    /// "Adult", or "Adult, Games": the closed categories the model answers for.
+    private static func closedNames(_ snapshot: ViceSnapshot) -> String {
+        var names: [String] = []
+        if snapshot.adultLocked { names.append(ViceCategory.adult.title) }
+        names += ViceCategory.leisure.filter { snapshot.leisureClosed[$0] != nil }.map(\.title)
+        return names.joined(separator: ", ")
     }
 
     // MARK: Asking the model
 
     private func ask(
-        _ subject: ClassifierSubject, settings: ClassifierSettings, completion: @escaping (Verdict?, String?) -> Void
+        _ subject: ClassifierSubject, settings: ClassifierSettings, topic: JudgeTopic,
+        completion: @escaping (Verdict?, String?) -> Void
     ) {
         guard let url = ClassifierRequest.url(settings: settings) else {
             completion(nil, "the model's address isn't a web address")
@@ -111,10 +160,10 @@ final class PageJudge: ObservableObject {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = ClassifierRequest.body(for: subject, settings: settings)
+        request.httpBody = ClassifierRequest.body(for: subject, settings: settings, topic: topic)
         request.timeoutInterval = ClassifierRequest.timeout
         session.dataTask(with: request) { data, response, error in
-            let verdict = data.flatMap(ClassifierRequest.parse)
+            let verdict = data.flatMap { ClassifierRequest.parse($0, topic: topic) }
             var trouble: String?
             if verdict == nil {
                 if let error {
@@ -125,26 +174,31 @@ final class PageJudge: ObservableObject {
                     trouble = "the reply couldn't be read"
                 }
             }
-            DispatchQueue.main.async { completion(verdict, trouble) }
+            DispatchQueue.main.async { [weak self] in
+                if verdict != nil { self?.answeredSinceSizeCheck = true }
+                completion(verdict, trouble)
+            }
         }.resume()
     }
 
-    private func judge(_ subject: ClassifierSubject, settings: ClassifierSettings) {
-        let key = settings.fingerprint + "|" + subject.cacheKey
+    private func judge(_ subject: ClassifierSubject, settings: ClassifierSettings, topic: JudgeTopic) {
+        let key = [topic.rawValue, settings.fingerprint(for: topic), subject.cacheKey].joined(separator: "|")
         guard inFlight.insert(key).inserted else { return }
-        ask(subject, settings: settings) { [weak self] verdict, trouble in
+        ask(subject, settings: settings, topic: topic) { [weak self] verdict, trouble in
             guard let self else { return }
             self.inFlight.remove(key)
             guard let verdict else {
-                Log.write("adult: no verdict on \"\(subject.line)\": \(trouble ?? "unknown")")
+                Log.write("\(topic.rawValue): no verdict on \"\(subject.line)\": \(trouble ?? "unknown")")
                 // Find out now whether the model is down, not in two minutes.
                 self.lastProbe = .distantPast
                 self.failedRounds = max(self.failedRounds, 1)
                 return
             }
-            self.cache.store(verdict, for: subject, settings: settings)
-            let acted = verdict.blocks(threshold: settings.threshold) ? "blocked" : "left"
-            Log.write("adult: \(verdict.verdict) \(verdict.confidence) \"\(subject.line)\" (\(verdict.reason)); \(acted)")
+            self.cache.store(verdict, for: subject, settings: settings, topic: topic)
+            let said = verdict.kind.map { topic == .adult ? "block" : $0 } ?? (topic == .adult ? "allow" : "none")
+            let bar = verdict.blocks(threshold: settings.bar(for: topic)) ? "at the bar" : "under the bar"
+            Log.write("\(topic.rawValue): \(said) \(verdict.confidence) \"\(subject.line)\" (\(verdict.reason))"
+                + (verdict.verdict == "block" ? "; \(bar)" : ""))
         }
     }
 
@@ -165,7 +219,7 @@ final class PageJudge: ObservableObject {
         else { return }
         lastStart = Date()
         if DryRun.on {
-            Log.write("adult: would start Ollama, which isn't running")
+            Log.write("model: would start Ollama, which isn't running")
             return
         }
         let configuration = NSWorkspace.OpenConfiguration()
@@ -174,24 +228,24 @@ final class PageJudge: ObservableObject {
         configuration.addsToRecentItems = false
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
             Log.write(error == nil
-                ? "adult: Ollama wasn't running; started it"
-                : "adult: Ollama wasn't running and couldn't be started: \(error!.localizedDescription)")
+                ? "model: Ollama wasn't running; started it"
+                : "model: Ollama wasn't running and couldn't be started: \(error!.localizedDescription)")
         }
     }
 
-    private func probe(_ settings: ClassifierSettings) {
+    private func probe(_ settings: ClassifierSettings, _ topics: Set<JudgeTopic>) {
         probing = true
         lastProbe = Date()
         // The check questions are put under the standard wording, so they
         // test the model and not what the person has written since.
         let asked = SelfCheck.settings(for: settings)
-        let probes = SelfCheck.probes
+        let probes = SelfCheck.probes(for: topics)
         var results: [(probe: SelfCheck.Probe, verdict: Verdict?)] = []
         var firstTrouble: String?
         let group = DispatchGroup()
         for probe in probes {
             group.enter()
-            ask(probe.subject, settings: asked) { verdict, trouble in
+            ask(probe.subject, settings: asked, topic: probe.topic) { verdict, trouble in
                 results.append((probe, verdict))
                 if firstTrouble == nil { firstTrouble = trouble }
                 group.leave()
@@ -202,21 +256,74 @@ final class PageJudge: ObservableObject {
             self.probing = false
             self.health.recordProbes(results, threshold: settings.threshold)
             if self.health.isUp {
-                if self.problem != nil { Log.write("adult: the model is answering again") }
-                if !self.everProbed { Log.write("adult: the model answers its check questions") }
+                if self.problem != nil { Log.write("model: answering again") }
+                if !self.everProbed { Log.write("model: answers its check questions") }
                 self.failedRounds = 0
                 self.problem = nil
+                self.checkedTopics = topics
             } else {
                 self.failedRounds += 1
+                self.checkedTopics = []
                 let why = self.health.problem ?? firstTrouble ?? "it gave a wrong answer to a check question"
-                Log.write("adult: model check failed (\(self.failedRounds) in a row): \(firstTrouble ?? why)")
+                Log.write("model: check failed (\(self.failedRounds) in a row): \(firstTrouble ?? why)")
                 self.startModelServerIfClosed(settings)
                 if self.failedRounds >= Self.downAfter, self.problem == nil {
-                    self.problem = "The model that judges Reddit and search pages isn't answering (\(why)). Those pages are closed while Adult is locked."
-                    Log.write("adult: the model is down; Reddit and search pages are closed until it is back")
+                    self.problem = "The model that judges Reddit and search pages isn't answering (\(why)). Those pages are closed until it is back."
+                    Log.write("model: down; Reddit and search pages are closed until it is back")
                 }
             }
             self.everProbed = true
         }
+    }
+
+    // MARK: Memory
+
+    /// Asks the server how large the loaded model is, and lets it go when it
+    /// has grown past its allowance. See `ModelUpkeep` for why it grows. The
+    /// next page to judge loads it again, which takes a second or two.
+    private func checkSize(_ settings: ClassifierSettings) {
+        guard let url = ModelUpkeep.url(ModelUpkeep.sizeRoute, settings: settings) else { return }
+        checkingSize = true
+        lastSizeCheck = Date()
+        answeredSinceSizeCheck = false
+        session.dataTask(with: url) { data, _, _ in
+            let size = data.flatMap { ModelUpkeep.loadedSize(of: settings.model, in: $0) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.checkingSize = false
+                let before = self.upkeep.smallest
+                guard self.upkeep.shouldUnload(size: size), let size else { return }
+                // Not in the middle of a question: that one would only load
+                // it straight back, with the wait that comes with it.
+                guard self.inFlight.isEmpty, !self.probing else {
+                    self.answeredSinceSizeCheck = true
+                    return
+                }
+                Log.write("model: grown from \(Self.gigabytes(before ?? size)) to \(Self.gigabytes(size)) GB; letting it go, it loads again with the next page")
+                self.unload(settings)
+            }
+        }.resume()
+    }
+
+    private func unload(_ settings: ClassifierSettings) {
+        guard let url = ModelUpkeep.url(ClassifierRequest.unloadRoute, settings: settings) else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = ClassifierRequest.unloadBody(settings: settings)
+        session.dataTask(with: request) { _, response, error in
+            let failed = error != nil || ((response as? HTTPURLResponse)?.statusCode ?? 200) != 200
+            DispatchQueue.main.async { [weak self] in
+                if failed {
+                    Log.write("model: could not be let go: \(error?.localizedDescription ?? "the server refused")")
+                } else {
+                    self?.upkeep.didUnload()
+                }
+            }
+        }.resume()
+    }
+
+    private static func gigabytes(_ bytes: Int64) -> String {
+        String(format: "%.1f", Double(bytes) / 1_000_000_000)
     }
 }

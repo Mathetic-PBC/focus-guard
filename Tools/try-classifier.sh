@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Puts a fixed table of pages, and the self-check probes, to the local model
+# Puts fixed tables of pages for both questions (Adult, and Games/Entertainment/
+# Social), and the self-check probes, to the local model
 # (Ollama at localhost:11434 unless FOCUSGUARD_MODEL_ENDPOINT says otherwise)
 # and prints each verdict. Use it after changing the classifier's prompt, its
 # policy texts or its model. It only sends requests: it never pulls, removes
@@ -15,5 +16,5 @@ set +e
 output="$(FOCUSGUARD_LIVE_MODEL=1 swift test --filter LiveClassifierTests 2>&1)"
 status=$?
 set -e
-printf '%s\n' "$output" | grep -E '^(\||probe |Test Case .*(passed|failed|skipped)|.*error:|Executed)' || true
+printf '%s\n' "$output" | grep -E '^(\||probe |tuned: |held-out: |  Google |  Reddit |Test Case .*(passed|failed|skipped)|.*error:|Executed)' || true
 exit "$status"

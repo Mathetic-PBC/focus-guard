@@ -10,6 +10,10 @@ public enum ViceCategory: String, Codable, CaseIterable, Identifiable, Sendable 
 
     public var id: String { rawValue }
 
+    /// The three that are leisure. A search or Reddit page can be put in one
+    /// of them by the model; Adult has a question of its own.
+    public static let leisure: [ViceCategory] = [.social, .entertainment, .games]
+
     public var title: String {
         switch self {
         case .social: return "Social"
@@ -218,8 +222,14 @@ public struct ViceConfig: Codable, Equatable, Sendable {
         category == .adult ? adultOn : true
     }
 
-    /// True when any tab has to be read: to count time, to block, or to judge.
-    public var watchesSites: Bool { adultOn || items.contains { !$0.sites.isEmpty } }
+    /// True when any tab has to be read: to count time, to block, or to
+    /// judge. A leisure category with a limit or a blocked time needs
+    /// searches judged even when nothing is on its list.
+    public var watchesSites: Bool {
+        if adultOn || items.contains(where: { !$0.sites.isEmpty }) { return true }
+        guard classifier.judgesLeisure else { return false }
+        return ViceCategory.leisure.contains { self[$0].limitMinutes != nil || !self[$0].cliffs.isEmpty }
+    }
 
     // Written by hand so that a file saved by an older build, with a field
     // missing, still loads instead of resetting every rule to nothing.
@@ -320,6 +330,11 @@ public struct ViceState: Codable, Equatable, Sendable {
             pending: try box.decodeIfPresent([PendingEdit].self, forKey: .pending) ?? [],
             request: try box.decodeIfPresent(FriendRequest.self, forKey: .request))
     }
+}
+
+extension Verdict {
+    /// The category a "block" was for.
+    public var category: ViceCategory? { kind.flatMap(ViceCategory.init(rawValue:)) }
 }
 
 public enum ViceStore {

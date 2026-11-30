@@ -54,8 +54,38 @@ public struct ViceSnapshot: Equatable, Sendable {
     public let adultBlock: ViceBlock?
     /// True when tabs have to be read at all.
     public let watchesSites: Bool
+    /// Social, Entertainment and Games, each with why it is closed right
+    /// now: a blocked time, a limit of zero with no pass, a limit used up.
+    /// A search or Reddit page that the model puts in one of these is
+    /// blocked for that reason. A category that is open is not in here, and
+    /// nothing is while the owner has that judging switched off.
+    public let leisureClosed: [ViceCategory: ViceBlock]
 
-    public var blocksAnything: Bool { adultLocked || tracked.contains { $0.block != nil } }
+    public var blocksAnything: Bool {
+        adultLocked || !leisureClosed.isEmpty || tracked.contains { $0.block != nil }
+    }
+
+    /// Which questions the model has to be put about a search or Reddit page.
+    public var judgedTopics: Set<JudgeTopic> {
+        var topics = Set<JudgeTopic>()
+        if adultLocked { topics.insert(.adult) }
+        if !leisureClosed.isEmpty { topics.insert(.leisure) }
+        return topics
+    }
+
+    /// The block a verdict from the model comes to, if any: it has to be a
+    /// "block" at the bar, and for a category that is closed at this moment.
+    /// The line is the category's own reason, then the model's.
+    public func block(for verdict: Verdict, threshold: Int) -> ViceBlock? {
+        guard verdict.blocks(threshold: threshold), let category = verdict.category else { return nil }
+        let base: ViceBlock?
+        if category == .adult { base = adultLocked ? adultBlock : nil } else { base = leisureClosed[category] }
+        guard let base else { return nil }
+        return ViceBlock(
+            cause: .classifier, title: category.title,
+            reason: "\(base.reason). The model's reading: \(verdict.reason) (\(verdict.confidence)% sure)",
+            category: category)
+    }
 
     /// The rule that blocks a page, if one does. The bundled adult list and
     /// the classifier are asked separately: they are not in here.
@@ -148,6 +178,18 @@ public enum ViceEngine {
         return rest == 0 ? "\(hours) h" : "\(hours) h \(rest) min"
     }
 
+    /// Whether a category as a whole is closed right now, and why. What is
+    /// on its list plays no part: this is the category's own blocked times
+    /// and limit, lifted by a pass. Nil while it is open or switched off.
+    public static func categoryBlock(
+        _ category: ViceCategory, config: ViceConfig, state: ViceState, now: Date, calendar: Calendar
+    ) -> ViceBlock? {
+        guard config.isOn(category) else { return nil }
+        // A stand-in with no rules of its own gets exactly the category's.
+        let probe = ViceItem(id: "", name: category.title, category: category)
+        return block(for: probe, config: config, state: state, now: now, calendar: calendar)
+    }
+
     /// Whether one item can be opened now, and if not, why. A pass for the
     /// item's category opens it whatever else applies. An item that stands
     /// alone has no passes.
@@ -222,9 +264,15 @@ public enum ViceEngine {
                 cause: .adultList, title: ViceCategory.adult.title,
                 reason: needsPassReason(.adult, rules: config[.adult]), category: .adult)
             : nil
+        var leisureClosed: [ViceCategory: ViceBlock] = [:]
+        if config.classifier.judgesLeisure {
+            for category in ViceCategory.leisure {
+                leisureClosed[category] = categoryBlock(category, config: config, state: state, now: now, calendar: calendar)
+            }
+        }
         return ViceSnapshot(
             tracked: tracked, unlocked: open, adultLocked: adultLocked, adultBlock: adultBlock,
-            watchesSites: config.watchesSites)
+            watchesSites: config.watchesSites, leisureClosed: leisureClosed)
     }
 
     /// Adds time to whatever is in front. Called once a second while the

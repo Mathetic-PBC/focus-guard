@@ -285,4 +285,83 @@ final class ViceTests: XCTestCase {
         let encoded = try JSONEncoder().encode(state)
         XCTAssertEqual(try JSONDecoder().decode(ViceState.self, from: encoded), state)
     }
+
+    // MARK: Searches the model puts in a category
+
+    func testACategoryIsClosedByItsOwnRulesWhateverIsOnItsList() {
+        // Nothing on the Games list at all.
+        var config = ViceConfig(games: CategoryRules(limitMinutes: 0, passesPerWeek: 1))
+        let state = ledger(at: at(10))
+        var snapshot = ViceEngine.snapshot(config: config, state: state, now: at(10), calendar: calendar)
+        XCTAssertEqual(Set(snapshot.leisureClosed.keys), [.games])
+        XCTAssertEqual(snapshot.leisureClosed[.games]?.cause, .needsPass)
+        XCTAssertEqual(snapshot.judgedTopics, [.leisure])
+        XCTAssertTrue(snapshot.watchesSites, "search pages have to be read even with an empty list")
+        XCTAssertTrue(snapshot.blocksAnything)
+
+        // A blocked time closes it for those hours only.
+        config = ViceConfig(social: CategoryRules(cliffs: [DayWindow(start: 9 * 60, end: 21 * 60)]))
+        snapshot = ViceEngine.snapshot(config: config, state: state, now: at(10), calendar: calendar)
+        XCTAssertEqual(snapshot.leisureClosed[.social]?.cause, .cliff)
+        snapshot = ViceEngine.snapshot(config: config, state: ledger(at: at(22)), now: at(22), calendar: calendar)
+        XCTAssertTrue(snapshot.leisureClosed.isEmpty)
+        XCTAssertTrue(snapshot.judgedTopics.isEmpty)
+
+        // A limit closes it once used up, and not before.
+        config = settings([netflix], entertainment: CategoryRules(limitMinutes: 30))
+        snapshot = ViceEngine.snapshot(config: config, state: ledger(at: at(10), usage: ["netflix": 29 * 60]), now: at(10), calendar: calendar)
+        XCTAssertTrue(snapshot.leisureClosed.isEmpty)
+        snapshot = ViceEngine.snapshot(config: config, state: ledger(at: at(10), usage: ["netflix": 30 * 60]), now: at(10), calendar: calendar)
+        XCTAssertEqual(snapshot.leisureClosed[.entertainment]?.cause, .categoryLimit)
+
+        // No rules, nothing closed, nothing to read.
+        snapshot = ViceEngine.snapshot(config: ViceConfig(), state: state, now: at(10), calendar: calendar)
+        XCTAssertTrue(snapshot.leisureClosed.isEmpty)
+        XCTAssertFalse(snapshot.watchesSites)
+    }
+
+    func testAPassOpensACategorysSearchesToo() {
+        let config = ViceConfig(games: CategoryRules(limitMinutes: 0, passesPerWeek: 1))
+        let pass = Pass(category: .games, start: at(10), end: at(11), source: .booked, createdAt: at(1))
+        let during = ViceEngine.snapshot(config: config, state: ledger(at: at(10), passes: [pass]), now: at(27, 10, 30), calendar: calendar)
+        XCTAssertTrue(during.leisureClosed.isEmpty)
+        let after = ViceEngine.snapshot(config: config, state: ledger(at: at(11), passes: [pass]), now: at(27, 11, 1), calendar: calendar)
+        XCTAssertEqual(Set(after.leisureClosed.keys), [.games])
+    }
+
+    func testSwitchedOffNoSearchIsJudgedForTheThree() {
+        var config = ViceConfig(games: CategoryRules(limitMinutes: 0), adultOn: true)
+        config.classifier.judgesLeisure = false
+        let snapshot = ViceEngine.snapshot(config: config, state: ledger(at: at(10)), now: at(10), calendar: calendar)
+        XCTAssertTrue(snapshot.leisureClosed.isEmpty)
+        XCTAssertEqual(snapshot.judgedTopics, [.adult], "Adult is judged whatever the switch says")
+        var bare = ViceConfig(games: CategoryRules(limitMinutes: 0))
+        bare.classifier.judgesLeisure = false
+        XCTAssertFalse(bare.watchesSites)
+    }
+
+    func testAVerdictBlocksOnlyForACategoryThatIsClosedNow() {
+        let config = ViceConfig(
+            entertainment: CategoryRules(limitMinutes: 60), games: CategoryRules(limitMinutes: 0, passesPerWeek: 1), adultOn: true)
+        let snapshot = ViceEngine.snapshot(config: config, state: ledger(at: at(10)), now: at(10), calendar: calendar)
+        XCTAssertEqual(snapshot.judgedTopics, [.adult, .leisure])
+
+        let game = Verdict(reason: "A playable game.", verdict: "block", confidence: 100, kind: "games")
+        let block = snapshot.block(for: game, threshold: 80)
+        XCTAssertEqual(block?.cause, .classifier)
+        XCTAssertEqual(block?.category, .games)
+        XCTAssertEqual(block?.reason, "Games: needs a pass booked 8 h ahead, or a friend's YES. The model's reading: A playable game. (100% sure)")
+
+        // Under the bar: left alone.
+        XCTAssertNil(snapshot.block(for: Verdict(reason: "r", verdict: "block", confidence: 79, kind: "games"), threshold: 80))
+        // Entertainment has minutes left, so a search the model calls entertainment stays open.
+        XCTAssertNil(snapshot.block(for: Verdict(reason: "r", verdict: "block", confidence: 100, kind: "entertainment"), threshold: 80))
+        // "none" and anything unreadable block nothing.
+        XCTAssertNil(snapshot.block(for: Verdict(reason: "r", verdict: "allow", confidence: 100), threshold: 80))
+        XCTAssertNil(snapshot.block(for: Verdict(reason: "r", verdict: "block", confidence: 100, kind: "nonsense"), threshold: 80))
+        // Adult blocks while it is locked.
+        let adult = snapshot.block(for: Verdict(reason: "Seeks porn.", verdict: "block", confidence: 100, kind: "adult"), threshold: 80)
+        XCTAssertEqual(adult?.category, .adult)
+        XCTAssertTrue(adult?.reason.hasPrefix("Adult: blocked. The model's reading: Seeks porn.") ?? false)
+    }
 }

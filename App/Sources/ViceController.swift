@@ -31,6 +31,7 @@ final class ViceController: ObservableObject {
 
     private var signature = ""
     private var blockedItems = Set<String>()
+    private var closedLeisure = Set<ViceCategory>()
     private var front: (bundleID: String, address: String, at: Date)?
     private var lastTick = Date()
     private var lastSave = Date.distantPast
@@ -54,7 +55,7 @@ final class ViceController: ObservableObject {
 
     func start() {
         let rules = config.items.count
-        Log.write("limits: \(rules) item(s), adult \(config.adultOn ? "on" : "off"), \(state.pending.count) change(s) waiting, \(state.passes.count) pass(es)")
+        Log.write("limits: \(rules) item(s), adult \(config.adultOn ? "on" : "off"), searches judged for the other categories \(config.classifier.judgesLeisure ? "too" : "not"), \(state.pending.count) change(s) waiting, \(state.passes.count) pass(es)")
         judge.start()
         refresh(now: Date())
         checkMessages()
@@ -116,7 +117,7 @@ final class ViceController: ObservableObject {
         if mustSave || (unsavedUsage && now.timeIntervalSince(lastSave) > 20) { saveState() }
 
         refresh(now: now)
-        judge.tick(locked: snapshot.adultLocked, settings: config.classifier, now: now)
+        judge.tick(topics: snapshot.judgedTopics, settings: config.classifier, now: now)
     }
 
     /// Works out afresh what is blocked, and tells the blockers if it changed.
@@ -132,13 +133,18 @@ final class ViceController: ObservableObject {
             }
             blockedItems = blocked
         }
+        let closed = fresh.leisureClosed.keys.map(\.rawValue).sorted().joined(separator: ",")
         let current = [
-            String(fresh.watchesSites), String(fresh.adultLocked),
+            String(fresh.watchesSites), String(fresh.adultLocked), closed,
             fresh.networkHosts.joined(separator: ","), fresh.blockedApps.sorted().joined(separator: ","),
         ].joined(separator: "|")
-        if current != signature || newBlock {
+        // A category that has just closed takes its searches with it, so
+        // tabs already open are looked at now and not at the next sweep.
+        let newlyClosed = !Set(fresh.leisureClosed.keys).isSubset(of: closedLeisure)
+        closedLeisure = Set(fresh.leisureClosed.keys)
+        if current != signature || newBlock || newlyClosed {
             signature = current
-            onChange?(newBlock)
+            onChange?(newBlock || newlyClosed)
         }
     }
 
@@ -148,14 +154,14 @@ final class ViceController: ObservableObject {
     }
 
     /// What the limits say about one page: a limit that ran out, a time of
-    /// day, the adult list, or the classifier.
+    /// day, the adult list, or the model's reading of a search or Reddit
+    /// page, for Adult and for any of the other three that is closed.
     func pageBlock(for address: String, host: String) -> PageBlock? {
         guard address.hasPrefix("http") else { return nil }
         if let block = snapshot.block(forAddress: address) {
             return PageBlock(host: host, reason: block.reason)
         }
-        guard snapshot.adultLocked, let base = snapshot.adultBlock else { return nil }
-        guard let reason = judge.reasonToBlock(address, settings: config.classifier, locked: base.reason) else { return nil }
+        guard let reason = judge.reasonToBlock(address, snapshot: snapshot, settings: config.classifier) else { return nil }
         return PageBlock(host: host, reason: reason)
     }
 

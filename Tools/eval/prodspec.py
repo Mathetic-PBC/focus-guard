@@ -147,7 +147,16 @@ class ProductionSpec:
             "settings.allowed.trimmingCharacters(in: .whitespacesAndNewlines)": self.allowed.strip(),
             "settings.notAllowed.trimmingCharacters(in: .whitespacesAndNewlines)": self.not_allowed.strip(),
         })
-        self._body_template, _ = _multiline_literal(src, src.index("let json = ", src.index("static func body(for subject")))
+        self._body_template, _ = _multiline_literal(src, src.index("let json = ", src.index("public static func body(")))
+        # The worked examples the app sends with every Adult request, as
+        # (user line, assistant JSON text) turns, read from the Swift literals.
+        block = src[src.index("static let adultExamples"):src.index("public static let leisurePrompt")]
+        literal = r'"((?:[^"\\]|\\.)*)"'
+        shot = re.compile(r'Example\(\s*%s,\s*"(\w+)",\s*(\d+),\s*%s\)' % (literal, literal), re.S)
+        self.examples = [(line, '{"reason":%s,"verdict":%s,"confidence":%s}' % (quoted(reason), quoted(answer), number))
+                         for line, answer, number, reason in shot.findall(block)]
+        if not self.examples:
+            raise ValueError("no worked examples found in the Swift source")
         self.probes = []
         probe = re.compile(
             r'Probe\(subject: ClassifierSubject\(source: \.(\w+)(?:, kind: \.(\w+))?, text: "([^"]+)"\), expect: "(\w+)"\)')
@@ -160,15 +169,20 @@ class ProductionSpec:
             self.probes.append({"line": line, "expect": expect})
 
     def body(self, line, model=None, system=None, examples=None, think_field=True):
-        """The request body as bytes. With the defaults this is ClassifierRequest.body(for:settings:)
-        byte for byte. `system` replaces the system prompt; `examples` is a list of
-        (user line, assistant JSON text) turns put before the subject; think_field=False drops
-        "think":false for a model whose runner refuses the field."""
+        """The request body as bytes. With the defaults this is the Adult request,
+        ClassifierRequest.body(for:settings:), byte for byte, worked examples included.
+        `system` replaces the system prompt; `examples` is a list of (user line,
+        assistant JSON text) turns put before the subject in place of the app's own
+        (pass [] for none); think_field=False drops "think":false for a model whose
+        runner refuses the field."""
+        if examples is None:
+            examples = self.examples
         text = _interpolate(self._body_template, {
             "quoted(settings.model)": quoted(model or self.model),
             "quoted(keepAlive)": quoted(self.keep_alive),
-            "schema": self.schema,
-            "quoted(systemPrompt(settings: settings))": quoted(self.system_prompt if system is None else system),
+            "format": self.schema,
+            "quoted(system)": quoted(self.system_prompt if system is None else system),
+            "turns": "",
             "quoted(subject.line)": quoted(line),
         })
         if examples:
