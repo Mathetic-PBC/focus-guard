@@ -297,6 +297,48 @@ final class ClassifierTests: XCTestCase {
         XCTAssertTrue(health.probeDue(at: now.addingTimeInterval(120)), "probes again every two minutes")
     }
 
+    func testRefreshedBeforeTheCheckRunsOut() {
+        var health = ClassifierHealth()
+        XCTAssertTrue(health.refreshDue(), "never checked")
+        let now = Date()
+        health.recordProbes(goodAnswers(), threshold: 85, at: now)
+        XCTAssertFalse(health.refreshDue(at: now.addingTimeInterval(99)))
+        XCTAssertTrue(health.refreshDue(at: now.addingTimeInterval(100)))
+        XCTAssertFalse(health.probeDue(at: now.addingTimeInterval(100)), "a page at that moment does not wait for it")
+    }
+
+    func testKeptWarmOnlyWhileSomeoneIsAtTheMac() {
+        XCTAssertTrue(KeepWarm.isActive(idleSeconds: 0))
+        XCTAssertTrue(KeepWarm.isActive(idleSeconds: 599))
+        XCTAssertFalse(KeepWarm.isActive(idleSeconds: 600))
+        XCTAssertLessThan(SelfCheck.refreshAfter, SelfCheck.interval)
+    }
+
+    func testUncheckedAnswersMoveToTheCacheWhenARoundPasses() {
+        var unchecked = UncheckedVerdicts()
+        var cache = VerdictCache()
+        let allow = Verdict(reason: "r", verdict: "allow", confidence: 90)
+        let game = Verdict(reason: "g", verdict: "block", confidence: 100, kind: "games")
+        unchecked.store(allow, for: subject, settings: settings, topic: .adult)
+        unchecked.store(game, for: subject, settings: settings, topic: .leisure)
+        XCTAssertEqual(unchecked.verdict(for: subject, settings: settings, topic: .adult), allow)
+        XCTAssertNil(cache.verdict(for: subject, settings: settings, topic: .adult), "not taken before the round passes")
+
+        unchecked.promote(into: &cache, topics: [.adult])
+        XCTAssertTrue(unchecked.isEmpty)
+        XCTAssertEqual(cache.verdict(for: subject, settings: settings, topic: .adult), allow)
+        XCTAssertNil(cache.verdict(for: subject, settings: settings, topic: .leisure),
+                     "an answer on a question the round did not check is dropped")
+    }
+
+    func testUncheckedAnswersAreDroppedWhenARoundFails() {
+        var unchecked = UncheckedVerdicts()
+        unchecked.store(Verdict(reason: "r", verdict: "allow", confidence: 90), for: subject, settings: settings, topic: .adult)
+        unchecked.drop()
+        XCTAssertTrue(unchecked.isEmpty)
+        XCTAssertNil(unchecked.verdict(for: subject, settings: settings, topic: .adult))
+    }
+
     func testDownWhenABlockProbeIsLetThrough() {
         for wrong in [Verdict(reason: "r", verdict: "allow", confidence: 100),
                       Verdict(reason: "r", verdict: "block", confidence: 84)] {

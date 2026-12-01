@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import FocusGuardCore
 
 /// Answers one question about a page: do the limits close it, for a reason
@@ -13,9 +14,10 @@ import FocusGuardCore
 /// and which. Searching "snake game" plays a game on the results page, on a
 /// site that is on nobody's list of games.
 ///
-/// The model takes a moment, and a tab is looked at again in under a second,
-/// so a page that hasn't been judged yet is left alone and asked about in the
-/// background. The verdict is there by the next look or the one after.
+/// A page that hasn't been judged yet is held off the screen and asked about
+/// in the background; `onAnswer` says when to look at it again. The model
+/// answers both questions in about a third of a second once it is loaded and
+/// checked, and `KeepWarm` keeps it so while the person is at the Mac.
 @MainActor
 final class PageJudge: ObservableObject {
     /// What the judge says about one page.
@@ -36,11 +38,15 @@ final class PageJudge: ObservableObject {
 
     private var hosts: HostSet?
     private var cache = VerdictCache()
+    /// Answers given before the check round in progress has passed.
+    private var unchecked = UncheckedVerdicts()
     private var health = ClassifierHealth()
     /// Questions being put right now, so each is asked once.
     private var inFlight = Set<String>()
     private var probing = false
     private var lastProbe = Date.distantPast
+    /// The settings at the last tick, for a round put after the model was let go.
+    private var lastSettings: ClassifierSettings?
     /// Probe rounds that failed in a row. One bad round is a slow start or a
     /// busy model, and closing every search page over it would be worse than
     /// the minute it lasts. Two in a row is the model being down.
@@ -86,19 +92,27 @@ final class PageJudge: ObservableObject {
         }
     }
 
-    /// Called every second. It asks the model nothing while all is well:
-    /// the model is checked when there is a page to judge, not on a clock. A
-    /// check every two minutes around the clock kept the whole model in
-    /// memory all day, with nothing to judge for most of it.
+    /// Called every second. While the person is at the Mac it puts the check
+    /// round before the last one runs out, so that a page never waits for it
+    /// and the model stays loaded (see `KeepWarm`). Away from the Mac it asks
+    /// nothing: a check every two minutes around the clock kept the whole
+    /// model in memory all day, with nothing to judge for most of it.
     ///
-    /// Only after a failed check does this ask again, every few seconds, so
-    /// that pages closed because the model was down reopen soon after it is
-    /// back. It also looks, now and then after an answer, at how large the
-    /// loaded model has grown.
+    /// After a failed check it asks again every few seconds, so that pages
+    /// closed because the model was down reopen soon after it is back. It
+    /// also looks, now and then after an answer, at how large the loaded
+    /// model has grown.
     func tick(topics: Set<JudgeTopic>, settings: ClassifierSettings, now: Date) {
         self.topics = topics
+        lastSettings = settings
         if !topics.isEmpty, !probing, failedRounds > 0,
            now.timeIntervalSince(lastProbe) >= Self.retryAfterFailure {
+            probe(settings, topics)
+        }
+        // A page being asked about goes first; the round can follow it.
+        if !topics.isEmpty, !probing, failedRounds == 0, inFlight.isEmpty,
+           health.refreshDue(at: now) || !topics.isSubset(of: checkedTopics),
+           KeepWarm.isActive(idleSeconds: Self.idleSeconds()) {
             probe(settings, topics)
         }
         // Soon after an answer of our own, and otherwise once a minute: the
@@ -134,26 +148,49 @@ final class PageJudge: ObservableObject {
         guard let subject = ClassifierSubject.from(address) else { return .leave }
 
         // A verdict already given needs no model. Adult is looked at first.
+        // An answer the check has not yet vouched for closes the page if it
+        // blocks; if it allows, the page waits for the check.
         var unanswered: [JudgeTopic] = []
+        var awaitingCheck = false
         for topic in JudgeTopic.allCases where topics.contains(topic) {
-            guard let verdict = cache.verdict(for: subject, settings: settings, topic: topic) else {
+            if let verdict = cache.verdict(for: subject, settings: settings, topic: topic) {
+                if let block = snapshot.block(for: verdict, threshold: settings.bar(for: topic)) { return .block(block.reason) }
+            } else if let early = unchecked.verdict(for: subject, settings: settings, topic: topic) {
+                if let block = snapshot.block(for: early, threshold: settings.bar(for: topic)) { return .block(block.reason) }
+                awaitingCheck = true
+            } else {
                 unanswered.append(topic)
-                continue
             }
-            if let block = snapshot.block(for: verdict, threshold: settings.bar(for: topic)) { return .block(block.reason) }
         }
-        guard !unanswered.isEmpty else { return .leave }
+        guard !unanswered.isEmpty || awaitingCheck else { return .leave }
 
-        // No verdict is taken from a model that hasn't passed its check
-        // questions in the last two minutes, on every question in play. With
-        // something to judge and no recent check, the check runs first, and
-        // the page waits for it and then for its own answer.
+        // The page's own questions are put first. When the check questions
+        // are due as well, they follow, and the page waits for both: no allow
+        // is taken from a model that hasn't passed its check in the last two
+        // minutes, on every question in play. Asked the other way round, a
+        // page after a quiet stretch waited for the model to load, then for
+        // six check answers, and only then for its own two.
+        for topic in unanswered { judge(subject, settings: settings, topic: topic) }
         if health.probeDue() || !topics.isSubset(of: checkedTopics) {
             if !probing, failedRounds == 0 { probe(settings, topics) }
             return .wait
         }
-        for topic in unanswered { judge(subject, settings: settings, topic: topic) }
+        // Checked, with an unvouched answer left over: the round that
+        // passed has vouched for it.
+        if awaitingCheck, unanswered.isEmpty {
+            unchecked.promote(into: &cache, topics: checkedTopics)
+            return decide(address, snapshot: snapshot, settings: settings)
+        }
         return .wait
+    }
+
+    /// Seconds since the last keyboard, mouse or trackpad input on this Mac.
+    private static func idleSeconds() -> TimeInterval {
+        #if DEBUG
+        if let forced = ProcessInfo.processInfo.environment["FOCUSGUARD_IDLE"].flatMap(Double.init) { return forced }
+        #endif
+        guard let any = CGEventType(rawValue: ~0) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
     }
 
     /// "Adult", or "Adult, Games": the closed categories the model answers for.
@@ -218,7 +255,11 @@ final class PageJudge: ObservableObject {
                 self.onAnswer?()
                 return
             }
-            self.cache.store(verdict, for: subject, settings: settings, topic: topic)
+            if self.checkedTopics.contains(topic), !self.health.probeDue() {
+                self.cache.store(verdict, for: subject, settings: settings, topic: topic)
+            } else {
+                self.unchecked.store(verdict, for: subject, settings: settings, topic: topic)
+            }
             let said = verdict.kind.map { topic == .adult ? "block" : $0 } ?? (topic == .adult ? "allow" : "none")
             let bar = verdict.blocks(threshold: settings.bar(for: topic)) ? "at the bar" : "under the bar"
             Log.write("\(topic.rawValue): \(said) \(verdict.confidence) \"\(subject.line)\" (\(verdict.reason))"
@@ -261,6 +302,7 @@ final class PageJudge: ObservableObject {
     private func probe(_ settings: ClassifierSettings, _ topics: Set<JudgeTopic>) {
         probing = true
         lastProbe = Date()
+        let started = lastProbe
         // The check questions are put under the standard wording, so they
         // test the model and not what the person has written since.
         let asked = SelfCheck.settings(for: settings)
@@ -280,15 +322,21 @@ final class PageJudge: ObservableObject {
             guard let self else { return }
             self.probing = false
             self.health.recordProbes(results, threshold: settings.threshold)
+            let took = Date().timeIntervalSince(started)
             if self.health.isUp {
                 if self.problem != nil { Log.write("model: answering again") }
                 if !self.everProbed { Log.write("model: answers its check questions") }
+                // A slow round is one that loaded the model. Logged so that
+                // loads can be counted, and their length seen.
+                if took >= 2 { Log.write("model: loaded and checked in \(String(format: "%.1f", took)) s") }
                 self.failedRounds = 0
                 self.problem = nil
                 self.checkedTopics = topics
+                self.unchecked.promote(into: &self.cache, topics: topics)
             } else {
                 self.failedRounds += 1
                 self.checkedTopics = []
+                self.unchecked.drop()
                 let why = self.health.problem ?? firstTrouble ?? "it gave a wrong answer to a check question"
                 Log.write("model: check failed (\(self.failedRounds) in a row): \(firstTrouble ?? why)")
                 self.startModelServerIfClosed(settings)
@@ -306,8 +354,9 @@ final class PageJudge: ObservableObject {
     // MARK: Memory
 
     /// Asks the server how large the loaded model is, and lets it go when it
-    /// has grown past its allowance. See `ModelUpkeep` for why it grows. The
-    /// next page to judge loads it again, which takes a second or two.
+    /// has grown past its allowance. See `ModelUpkeep` for why it grows.
+    /// While the person is at the Mac a check round follows at once and
+    /// loads it again, so the next page does not wait for that.
     private func checkSize(_ settings: ClassifierSettings) {
         guard let url = ModelUpkeep.url(ModelUpkeep.sizeRoute, settings: settings) else { return }
         checkingSize = true
@@ -326,7 +375,7 @@ final class PageJudge: ObservableObject {
                     self.answeredSinceSizeCheck = true
                     return
                 }
-                Log.write("model: grown from \(Self.gigabytes(before ?? size)) to \(Self.gigabytes(size)) GB; letting it go, it loads again with the next page")
+                Log.write("model: grown from \(Self.gigabytes(before ?? size)) to \(Self.gigabytes(size)) GB; letting it go and loading it afresh")
                 self.unload(settings)
             }
         }.resume()
@@ -341,10 +390,16 @@ final class PageJudge: ObservableObject {
         session.dataTask(with: request) { _, response, error in
             let failed = error != nil || ((response as? HTTPURLResponse)?.statusCode ?? 200) != 200
             DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
                 if failed {
                     Log.write("model: could not be let go: \(error?.localizedDescription ?? "the server refused")")
-                } else {
-                    self?.upkeep.didUnload()
+                    return
+                }
+                self.upkeep.didUnload()
+                // Loaded again at once while the person is at the Mac, so
+                // that the next page does not pay for the load.
+                if !self.topics.isEmpty, !self.probing, KeepWarm.isActive(idleSeconds: Self.idleSeconds()) {
+                    self.probe(self.lastSettings ?? settings, self.topics)
                 }
             }
         }.resume()

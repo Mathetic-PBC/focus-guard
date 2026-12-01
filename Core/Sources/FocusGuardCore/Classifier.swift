@@ -170,11 +170,10 @@ public enum ClassifierRequest {
     public static let route = "/api/chat"
     /// How long one request may take, model loading included.
     public static let timeout: TimeInterval = 30
-    /// How long Ollama keeps the model loaded after a request, so the next
-    /// page does not wait for it to load again. The model takes many
-    /// gigabytes, so it is held for minutes and not for the half hour that
-    /// would keep it in memory through a whole working day. The price is
-    /// that the first page after a quiet stretch waits for it to load.
+    /// How long Ollama keeps the model loaded after a request. While the
+    /// person is at the Mac a request comes at least every two minutes (see
+    /// `KeepWarm`), so this is how long the model outlasts them: minutes,
+    /// not the hours a longer setting would keep many gigabytes in use.
     public static let keepAlive = "5m"
     /// Changes with the wording of `systemPrompt` or its worked examples, so
     /// cached verdicts from an older prompt are not reused.
@@ -440,9 +439,45 @@ public struct VerdictCache: Sendable {
         entries[key] = verdict
     }
 
-    private static func key(_ subject: ClassifierSubject, _ settings: ClassifierSettings, _ topic: JudgeTopic) -> String {
+    static func key(_ subject: ClassifierSubject, _ settings: ClassifierSettings, _ topic: JudgeTopic) -> String {
         settings.fingerprint(for: topic) + "\u{0}" + topic.rawValue + "\u{0}" + subject.cacheKey
     }
+}
+
+/// Answers the model gave before its check round had passed: a page asked
+/// about in the seconds after the model loaded is put to it first, ahead of
+/// the check questions, so as not to wait for them as well.
+///
+/// Such an answer is not yet vouched for. A block can be taken from it at
+/// once, since closing a page needs no vouching. An allow waits here until
+/// a round passes, which moves it into the cache, or fails, which drops it.
+public struct UncheckedVerdicts: Sendable {
+    private var entries: [String: (topic: JudgeTopic, subject: ClassifierSubject, settings: ClassifierSettings, verdict: Verdict)] = [:]
+
+    public init() {}
+
+    public var isEmpty: Bool { entries.isEmpty }
+
+    public func verdict(for subject: ClassifierSubject, settings: ClassifierSettings, topic: JudgeTopic) -> Verdict? {
+        entries[VerdictCache.key(subject, settings, topic)]?.verdict
+    }
+
+    public mutating func store(_ verdict: Verdict, for subject: ClassifierSubject, settings: ClassifierSettings, topic: JudgeTopic) {
+        if entries.count >= 200 { entries.removeAll() }
+        entries[VerdictCache.key(subject, settings, topic)] = (topic, subject, settings, verdict)
+    }
+
+    /// After a round passed on `topics`: their answers go into the cache.
+    /// Answers on any other question are dropped, since nothing vouched for them.
+    public mutating func promote(into cache: inout VerdictCache, topics: Set<JudgeTopic>) {
+        for entry in entries.values where topics.contains(entry.topic) {
+            cache.store(entry.verdict, for: entry.subject, settings: entry.settings, topic: entry.topic)
+        }
+        entries.removeAll()
+    }
+
+    /// After a round failed.
+    public mutating func drop() { entries.removeAll() }
 }
 
 /// The self-check: subjects whose answer is not in doubt, put to the model
@@ -486,6 +521,10 @@ public enum SelfCheck {
     }
 
     public static let interval: TimeInterval = 120
+    /// While the person is at the Mac the round is put again this long after
+    /// the last one passed, before `interval` runs out, so that no page has
+    /// to wait for it. Each round is six short answers, about a second.
+    public static let refreshAfter: TimeInterval = 100
 
     /// Probes are judged under the default policy texts, whatever the
     /// owner's texts say, with the owner's endpoint, model and threshold.
@@ -528,6 +567,13 @@ public struct ClassifierHealth: Equatable, Sendable {
         return now.timeIntervalSince(checkedAt) >= SelfCheck.interval
     }
 
+    /// True when a round should be put in the background now, while the
+    /// person is at the Mac: one is due, or the last pass is about to run out.
+    public func refreshDue(at now: Date = Date()) -> Bool {
+        guard isUp, let checkedAt else { return true }
+        return now.timeIntervalSince(checkedAt) >= SelfCheck.refreshAfter
+    }
+
     public mutating func recordProbes(_ results: [(probe: SelfCheck.Probe, verdict: Verdict?)],
                                       threshold: Int, at now: Date = Date()) {
         let answered = results.compactMap { result in result.verdict.map { (probe: result.probe, verdict: $0) } }
@@ -562,6 +608,28 @@ public struct ClassifierHealth: Equatable, Sendable {
         isUp = false
         problem = message
         checkedAt = nil
+    }
+}
+
+/// Keeps the model ready while the person is at the Mac.
+///
+/// A page waits for whatever the model is missing: about five seconds to
+/// load it from disk, and a round of check questions when the last round
+/// passed more than two minutes ago. Both used to be paid by the page that
+/// found them missing, and since searches are usually minutes apart, most
+/// searches paid one or both. So while there has been keyboard or mouse
+/// input in the last ten minutes, the check round is put in the background
+/// before it runs out. That keeps the check fresh, and the requests keep
+/// the model loaded. Ten minutes after the last input the rounds stop, and
+/// Ollama lets the model go `ClassifierRequest.keepAlive` later. The first
+/// input after that starts a round, which loads the model again, usually
+/// before the next search has been typed.
+public enum KeepWarm {
+    /// Input this recent counts as being at the Mac.
+    public static let activeWithin: TimeInterval = 600
+
+    public static func isActive(idleSeconds: TimeInterval) -> Bool {
+        idleSeconds < activeWithin
     }
 }
 
