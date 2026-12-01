@@ -70,10 +70,31 @@ enum Browsers {
     // The separators are built outside the `tell` block, where `tab` still
     // means the character and not the browser's own class.
 
-    static func listScript(bundleID: String, family: Family, allTabs: Bool) -> String {
+    /// How much of a browser one reading covers.
+    enum Scope: Equatable {
+        /// The tab showing in the front window: where a search is typed.
+        case frontTab
+        /// The tab showing in each window.
+        case shownTabs
+        /// Every tab of every window.
+        case allTabs
+    }
+
+    static func listScript(bundleID: String, family: Family, scope: Scope) -> String {
         let body: String
-        switch (family, allTabs) {
-        case (.chromium, false):
+        switch (family, scope) {
+        case (.chromium, .frontTab):
+            body = """
+                if (count of windows) > 0 then
+                  try
+                    set w to window 1
+                    set t to active tab of w
+                    set u to URL of t
+                    if u is not missing value then set out to out & (id of w) & sep & (id of t) & sep & u & nl
+                  end try
+                end if
+                """
+        case (.chromium, .shownTabs):
             body = """
                 repeat with w in windows
                   try
@@ -83,7 +104,7 @@ enum Browsers {
                   end try
                 end repeat
                 """
-        case (.chromium, true):
+        case (.chromium, .allTabs):
             body = """
                 repeat with w in windows
                   repeat with t in tabs of w
@@ -94,7 +115,18 @@ enum Browsers {
                   end repeat
                 end repeat
                 """
-        case (.safari, false):
+        case (.safari, .frontTab):
+            body = """
+                if (count of windows) > 0 then
+                  try
+                    set w to window 1
+                    set t to current tab of w
+                    set u to URL of t
+                    if u is not missing value then set out to out & (id of w) & sep & (index of t) & sep & u & nl
+                  end try
+                end if
+                """
+        case (.safari, .shownTabs):
             body = """
                 repeat with w in windows
                   try
@@ -104,7 +136,7 @@ enum Browsers {
                   end try
                 end repeat
                 """
-        case (.safari, true):
+        case (.safari, .allTabs):
             body = """
                 repeat with w in windows
                   repeat with t in tabs of w
@@ -130,17 +162,43 @@ enum Browsers {
     }
 
     static func redirectScript(bundleID: String, family: Family, window: Int, tab: Int, to address: String) -> String {
-        let target: String
-        switch family {
-        case .chromium: target = "(first tab of (first window whose id is \(window)) whose id is \(tab))"
-        case .safari: target = "tab \(tab) of (first window whose id is \(window))"
-        }
-        let quoted = address.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        return """
+        """
             with timeout of 4 seconds
-              tell application id "\(bundleID)" to set URL of \(target) to "\(quoted)"
+              tell application id "\(bundleID)" to set URL of \(target(family, window: window, tab: tab)) to "\(quoted(address))"
             end timeout
             """
+    }
+
+    /// Moves one tab to `address` only if it still shows an address that
+    /// contains `marker`, and answers "moved" when it did. For a tab sent on
+    /// from the holding page the moment there is a verdict, without first
+    /// reading every tab: should the person have gone elsewhere in it since,
+    /// it is left alone.
+    static func moveScript(bundleID: String, family: Family, window: Int, tab: Int,
+                           ifShowing marker: String, to address: String) -> String {
+        """
+            with timeout of 4 seconds
+              tell application id "\(bundleID)"
+                set t to \(target(family, window: window, tab: tab))
+                if (URL of t) contains "\(quoted(marker))" then
+                  set URL of t to "\(quoted(address))"
+                  return "moved"
+                end if
+              end tell
+            end timeout
+            return ""
+            """
+    }
+
+    private static func target(_ family: Family, window: Int, tab: Int) -> String {
+        switch family {
+        case .chromium: return "(first tab of (first window whose id is \(window)) whose id is \(tab))"
+        case .safari: return "tab \(tab) of (first window whose id is \(window))"
+        }
+    }
+
+    private static func quoted(_ text: String) -> String {
+        text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
     }
 
     /// Asks macOS whether this app may send events to a browser. With `ask`,

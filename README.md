@@ -125,8 +125,9 @@ macOS for the current filter, every three seconds when idle and every second
 during a session, to catch a change it was not told about. During a session a
 single "no Focus" answer is not acted on; two in a row are.
 
-**Websites.** Every three quarters of a second the app asks the frontmost
-browser, over AppleScript, for the address of the tab showing in each window. Other
+**Websites.** Every quarter of a second the app asks the frontmost browser,
+over AppleScript, for the address of the tab in its front window, and every
+three quarters of a second for the tab showing in each window. Other
 running browsers are asked every three seconds, and background tabs twice a
 minute. A tab on a blocked address is sent to a local page that says so.
 
@@ -283,16 +284,27 @@ look-alikes that are not porn. A page is blocked only when the model says
 block with a confidence at or above the bar, 80 unless changed. On the
 held-back half of a 416-line set written to get past it (`Tools/eval`), that
 let through 2 of 104 and wrongly blocked 5 of 104.
-Every verdict is logged. The model is asked only when there is such a page
-to judge: it first has to answer a few questions whose answers are known,
-unless it did so in the last two minutes, and it is let go of after five
-minutes without a page, since it takes many gigabytes of memory. A page is
-not shown until the model has read it: the tab is sent to a local page that
-says it is being checked, and from there back to where it came from or on
-to the block page. That takes about a second, a few seconds when the check
-questions are due, and about ten when the model has to load first. Without
-the wait, the results were on screen while the model read them, long enough
-to play a game in them or to click through to a site that is on no list. If the model stops answering, Focus Guard starts Ollama
+Every verdict is logged. No verdict lets a page through unless the model has
+answered a few questions whose answers are known (four for Adult, two for
+the other three) in the last two minutes. A page is not shown until the
+model has read it: the tab is sent to a local page that says it is being
+checked, and from there back to where it came from or on to the block page.
+Without the wait, the results were on screen while the model read them, long
+enough to play a game in them or to click through to a site that is on no
+list.
+
+**Keeping that wait short.** With the model loaded and checked, both
+questions are answered in about 0.4 seconds. Loading it takes about five,
+and the check questions one more, and a page used to pay for whichever was
+missing; since searches are usually minutes apart, most did. So while there
+has been keyboard or mouse input in the last ten minutes, the check
+questions are put in the background every 100 seconds, before the last
+answers run out. That keeps the check fresh and the model loaded. Ten
+minutes after the last input they stop, and Ollama lets the model go five
+minutes later; the first input after that loads it again, usually before a
+search has been typed. When a page does find the model unloaded, its own
+questions go first: a block closes it as soon as it is answered, and an
+allow waits for the check questions as well. If the model stops answering, Focus Guard starts Ollama
 when it finds it closed. If it still gets no answer, Reddit and search
 results are closed until it is back, and the menu bar icon shows a warning.
 Nothing is ever judged from an image or a screenshot.
@@ -317,7 +329,7 @@ and wrongly closed 0 of 50. `Tools/try-classifier.sh` puts both to the model.
 repeat is faster, and for this kind of model only starts discarding past
 8 GB, so a 9 GB model grows towards 18 GB as pages are judged. Focus Guard
 asks Ollama how large the loaded model is, and lets it go once it has grown
-by 2 GB. The next page loads it again, a second or two late.
+by 2 GB, then loads it again at once if someone is at the Mac.
 
 **Staying alive.** The app registers itself as a background item, so macOS
 starts it at login and restarts it within a second if it is killed. The session
