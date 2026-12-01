@@ -136,6 +136,11 @@ final class WebBlocker {
             runner.run(script) { [weak self] result in
                 guard let self else { return }
                 self.settling.remove(place)
+                if case .failure(let error) = result {
+                    // The full reading that follows sends the tab on instead.
+                    Log.write("web: could not send on a held tab in \(bundleID): \(error.code) \(error.message)")
+                    return
+                }
                 guard case .success(let output) = result, output == "moved" else { return }
                 Log.write(line)
                 if self.parked[place] == original {
