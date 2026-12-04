@@ -35,7 +35,7 @@ final class ViceController: ObservableObject {
     private var signature = ""
     private var blockedItems = Set<String>()
     private var closedLeisure = Set<ViceCategory>()
-    private var front: (bundleID: String, address: String, at: Date)?
+    private var front: (bundleID: String, pid: pid_t, address: String, at: Date)?
     private var lastTick = Date()
     private var lastSave = Date.distantPast
     private var unsavedUsage = false
@@ -94,9 +94,13 @@ final class ViceController: ObservableObject {
         let elapsed = now.timeIntervalSince(lastTick)
         lastTick = now
         if elapsed > 0, elapsed < 5, Screen.isInUse {
-            let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            let frontApp = NSWorkspace.shared.frontmostApplication
+            let app = frontApp?.bundleIdentifier
             var address: String?
-            if let front, front.bundleID == app, now.timeIntervalSince(front.at) < 3 { address = front.address }
+            // The page counts only if it was read from the very process in
+            // front, not from another copy of the same browser.
+            if let front, front.bundleID == app, front.pid == frontApp?.processIdentifier,
+               now.timeIntervalSince(front.at) < 3 { address = front.address }
             ViceEngine.record(
                 seconds: max(1, Int(elapsed.rounded())), address: address, app: app, snapshot: snapshot, state: &state)
             if state.usage != before.usage { unsavedUsage = true }
@@ -153,8 +157,8 @@ final class ViceController: ObservableObject {
     }
 
     /// Told by the web blocker what the front window of a browser shows.
-    func noteFrontTab(bundleID: String, address: String) {
-        front = (bundleID, address, Date())
+    func noteFrontTab(bundleID: String, pid: pid_t, address: String) {
+        front = (bundleID, pid, address, Date())
     }
 
     /// What the limits say about one page: a limit that ran out, a time of

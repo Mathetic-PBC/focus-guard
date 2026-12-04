@@ -15,6 +15,7 @@ final class ScriptRunner {
     private let condition = NSCondition()
     private var pending: [() -> Void] = []
     private var compiled: [String: NSAppleScript] = [:]
+    private var finished = false
 
     init() {
         let thread = Thread { [weak self] in self?.loop() }
@@ -26,11 +27,36 @@ final class ScriptRunner {
     private func loop() {
         while true {
             condition.lock()
-            while pending.isEmpty { condition.wait() }
+            while pending.isEmpty && !finished { condition.wait() }
+            if pending.isEmpty {
+                condition.unlock()
+                return
+            }
             let work = pending.removeFirst()
             condition.unlock()
             autoreleasepool { work() }
         }
+    }
+
+    /// Lets the thread end once the work already queued is done.
+    func finish() {
+        condition.lock()
+        finished = true
+        condition.signal()
+        condition.unlock()
+    }
+
+    /// Runs `work` on this runner's thread, in turn with its scripts, and
+    /// hands its result to `completion` on the main thread.
+    func perform(_ work: @escaping () -> Result<String, ScriptError>,
+                 completion: @escaping (Result<String, ScriptError>) -> Void) {
+        condition.lock()
+        pending.append {
+            let result = work()
+            DispatchQueue.main.async { completion(result) }
+        }
+        condition.signal()
+        condition.unlock()
     }
 
     /// `cacheKey` keeps the compiled script for sources that never change.

@@ -125,11 +125,18 @@ macOS for the current filter, every three seconds when idle and every second
 during a session, to catch a change it was not told about. During a session a
 single "no Focus" answer is not acted on; two in a row are.
 
-**Websites.** Every quarter of a second the app asks the frontmost browser,
-over AppleScript, for the address of the tab in its front window, and every
-three quarters of a second for the tab showing in each window. Other
-running browsers are asked every three seconds, and background tabs twice a
-minute. A tab on a blocked address is sent to a local page that says so.
+**Websites.** Every quarter of a second the app asks the frontmost browser
+for the address of the tab in its front window, and every three quarters of
+a second for the tab showing in each window. Other running browsers are
+asked every three seconds, and background tabs twice a minute. A tab on a
+blocked address is sent to a local page that says so.
+
+Each copy of a browser is asked by its process id, through Scripting Bridge,
+on a thread of its own. AppleScript names a browser by its bundle id, and
+macOS hands that to one of its processes: while a second copy of Chrome was
+running, hidden, every question went to that copy, and the Chrome on screen
+went unread for most of a day with nothing in the log. Now every copy is
+read as itself, and one that stops answering holds up only its own reading.
 
 **Built-in browsers in other apps.** An app with a web view of its own has no
 tabs to read. So while a session is on, macOS is also pointed at a proxy

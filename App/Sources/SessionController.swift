@@ -124,8 +124,8 @@ final class SessionController: ObservableObject {
             self.refreshEnforcement()
         }
         web.judge = { [weak self] address in self?.pageDecision(for: address) ?? .leave }
-        web.onFrontTab = { [weak self] bundleID, address in
-            self?.vice.noteFrontTab(bundleID: bundleID, address: address)
+        web.onFrontTab = { [weak self] bundleID, pid, address in
+            self?.vice.noteFrontTab(bundleID: bundleID, pid: pid, address: address)
         }
         vice.onChange = { [weak self] newBlock in
             self?.refreshEnforcement()
@@ -431,9 +431,9 @@ extension SessionController {
     func debugDragPanel(by offset: NSSize, onButton: Bool) { panel.debugDrag(by: offset, onButton: onButton) }
 
     func debugRead(_ address: String) {
-        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
+        let front = NSWorkspace.shared.frontmostApplication
         if !web.isRunning { Log.write("web: not reading browsers (nothing watches sites)") }
-        web.debugRead(bundleID: front, address: address)
+        web.debugRead(bundleID: front?.bundleIdentifier ?? "none", pid: front?.processIdentifier ?? 0, address: address)
     }
 }
 

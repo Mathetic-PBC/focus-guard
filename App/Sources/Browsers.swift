@@ -1,8 +1,8 @@
 import AppKit
 
-/// What is known about the browsers on this Mac, and the AppleScript each
-/// family answers to. A browser is "readable" when it will tell another app
-/// which pages it has open and accept a new address for a tab.
+/// What is known about the browsers on this Mac. A browser is "readable"
+/// when it will tell another app which pages it has open and accept a new
+/// address for a tab. `BrowserBridge` does the telling.
 enum Browsers {
     enum Family {
         case chromium
@@ -66,9 +66,22 @@ enum Browsers {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
     }
 
-    // Each script returns one line per tab: window id, tab reference, address.
-    // The separators are built outside the `tell` block, where `tab` still
-    // means the character and not the browser's own class.
+    /// One running copy of a browser that can be read.
+    struct Process: Hashable {
+        let bundleID: String
+        let pid: pid_t
+    }
+
+    /// Every running copy of every browser that can be read. A browser can
+    /// run more than once at a time, a second copy hidden or not, and each
+    /// copy has pages of its own, so each is read by itself.
+    static func readableProcesses() -> [Process] {
+        readable.keys.sorted().flatMap { bundleID in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .filter { !$0.isTerminated }
+                .map { Process(bundleID: bundleID, pid: $0.processIdentifier) }
+        }
+    }
 
     /// How much of a browser one reading covers.
     enum Scope: Equatable {
@@ -78,127 +91,6 @@ enum Browsers {
         case shownTabs
         /// Every tab of every window.
         case allTabs
-    }
-
-    static func listScript(bundleID: String, family: Family, scope: Scope) -> String {
-        let body: String
-        switch (family, scope) {
-        case (.chromium, .frontTab):
-            body = """
-                if (count of windows) > 0 then
-                  try
-                    set w to window 1
-                    set t to active tab of w
-                    set u to URL of t
-                    if u is not missing value then set out to out & (id of w) & sep & (id of t) & sep & u & nl
-                  end try
-                end if
-                """
-        case (.chromium, .shownTabs):
-            body = """
-                repeat with w in windows
-                  try
-                    set t to active tab of w
-                    set u to URL of t
-                    if u is not missing value then set out to out & (id of w) & sep & (id of t) & sep & u & nl
-                  end try
-                end repeat
-                """
-        case (.chromium, .allTabs):
-            body = """
-                repeat with w in windows
-                  repeat with t in tabs of w
-                    try
-                      set u to URL of t
-                      if u is not missing value then set out to out & (id of w) & sep & (id of t) & sep & u & nl
-                    end try
-                  end repeat
-                end repeat
-                """
-        case (.safari, .frontTab):
-            body = """
-                if (count of windows) > 0 then
-                  try
-                    set w to window 1
-                    set t to current tab of w
-                    set u to URL of t
-                    if u is not missing value then set out to out & (id of w) & sep & (index of t) & sep & u & nl
-                  end try
-                end if
-                """
-        case (.safari, .shownTabs):
-            body = """
-                repeat with w in windows
-                  try
-                    set t to current tab of w
-                    set u to URL of t
-                    if u is not missing value then set out to out & (id of w) & sep & (index of t) & sep & u & nl
-                  end try
-                end repeat
-                """
-        case (.safari, .allTabs):
-            body = """
-                repeat with w in windows
-                  repeat with t in tabs of w
-                    try
-                      set u to URL of t
-                      if u is not missing value then set out to out & (id of w) & sep & (index of t) & sep & u & nl
-                    end try
-                  end repeat
-                end repeat
-                """
-        }
-        return """
-            set sep to character id 9
-            set nl to character id 10
-            set out to ""
-            with timeout of 4 seconds
-              tell application id "\(bundleID)"
-            \(body)
-              end tell
-            end timeout
-            return out
-            """
-    }
-
-    static func redirectScript(bundleID: String, family: Family, window: Int, tab: Int, to address: String) -> String {
-        """
-            with timeout of 4 seconds
-              tell application id "\(bundleID)" to set URL of \(target(family, window: window, tab: tab)) to "\(quoted(address))"
-            end timeout
-            """
-    }
-
-    /// Moves one tab to `address` only if it still shows an address that
-    /// contains `marker`, and answers "moved" when it did. For a tab sent on
-    /// from the holding page the moment there is a verdict, without first
-    /// reading every tab: should the person have gone elsewhere in it since,
-    /// it is left alone.
-    static func moveScript(bundleID: String, family: Family, window: Int, tab: Int,
-                           ifShowing marker: String, to address: String) -> String {
-        """
-            with timeout of 4 seconds
-              tell application id "\(bundleID)"
-                set t to \(target(family, window: window, tab: tab))
-                if (URL of t) contains "\(quoted(marker))" then
-                  set URL of t to "\(quoted(address))"
-                  return "moved"
-                end if
-              end tell
-            end timeout
-            return ""
-            """
-    }
-
-    private static func target(_ family: Family, window: Int, tab: Int) -> String {
-        switch family {
-        case .chromium: return "(first tab of (first window whose id is \(window)) whose id is \(tab))"
-        case .safari: return "tab \(tab) of (first window whose id is \(window))"
-        }
-    }
-
-    private static func quoted(_ text: String) -> String {
-        text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
     }
 
     /// Asks macOS whether this app may send events to a browser. With `ask`,

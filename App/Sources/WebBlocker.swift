@@ -41,24 +41,35 @@ final class WebBlocker {
 
     /// Asked about every address that is read.
     var judge: ((String) -> PageDecision)?
-    /// Told what the front window of a browser is showing, each time it is
-    /// read. Time spent on a limited site is counted from this.
-    var onFrontTab: ((_ bundleID: String, _ address: String) -> Void)?
+    /// Told what the front window of the browser in front is showing, each
+    /// time it is read, with the process that showed it. Time spent on a
+    /// limited site is counted from this.
+    var onFrontTab: ((_ bundleID: String, _ pid: pid_t, _ address: String) -> Void)?
 
-    private let runner = ScriptRunner()
+    /// A reader for each browser process, each on a thread of its own: a
+    /// copy that is slow to answer, or hung, holds up its own reading and not
+    /// the reading of the copy on screen. A bridge is used only on its own
+    /// runner's thread.
+    private var readers: [Browsers.Process: (runner: ScriptRunner, bridge: BrowserBridge)] = [:]
     private var timer: Timer?
     private var ticks = 0
-    private var inFlight = Set<String>()
-    /// Browsers to read in full once the reading in progress is done: a
-    /// sweep asked for while one was under way.
-    private var sweepAgain = Set<String>()
-    /// Tabs being sent on from the holding page by `settle`, by place.
+    /// Browser processes being read this moment. Each copy of a browser is
+    /// read by itself, by its process id.
+    private var inFlight = Set<Browsers.Process>()
+    /// Browser processes to read in full once the reading in progress is
+    /// done: a sweep asked for while one was under way.
+    private var sweepAgain = Set<Browsers.Process>()
+    /// Tabs being sent on from the holding page by `settle`, by place: the
+    /// browser, its process, the window and the tab.
     private var settling = Set<String>()
     /// When each tab now on the holding page was first held, by place.
     private var heldAt: [String: Date] = [:]
     /// How long readings of the front tab take, in seconds, for the log.
     private var readTimes: [Double] = []
     private var readsLogged = 0
+    /// When each kind of error reading a browser was last logged, so a
+    /// browser failing four times a second puts a line in the log a minute.
+    private var errorLogged: [String: Date] = [:]
     /// Tabs already logged as held, so the log has one line for each.
     private var holding = Set<String>()
     /// Where each tab now on the holding page came from, by browser, window
@@ -74,8 +85,8 @@ final class WebBlocker {
         BlockPage.install()
         HoldPage.install()
         ticks = 0
-        for bundleID in Browsers.readable.keys where Browsers.isRunning(bundleID) {
-            check(bundleID, scope: .allTabs)
+        for process in Browsers.readableProcesses() {
+            check(process, scope: .allTabs, front: false)
         }
         let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -97,8 +108,8 @@ final class WebBlocker {
     func sweep() {
         guard isRunning else { return }
         settle()
-        for bundleID in Browsers.readable.keys where Browsers.isRunning(bundleID) {
-            check(bundleID, scope: .allTabs)
+        for process in Browsers.readableProcesses() {
+            check(process, scope: .allTabs, front: false)
         }
     }
 
@@ -112,7 +123,7 @@ final class WebBlocker {
         guard isRunning, !DryRun.on else { return }
         for (place, original) in parked where !settling.contains(place) {
             let parts = place.split(separator: "|", omittingEmptySubsequences: false)
-            guard parts.count == 3, let window = Int(parts[1]), let tab = Int(parts[2]),
+            guard parts.count == 4, let pid = pid_t(parts[1]), let window = Int(parts[2]), let tab = Int(parts[3]),
                   let family = Browsers.readable[String(parts[0])] else { continue }
             let bundleID = String(parts[0])
             let host = URLComponents(string: original)?.host ?? original
@@ -131,9 +142,12 @@ final class WebBlocker {
             let address = HoldPage.address(for: original)
             let marker = Paths.holdPage.lastPathComponent + String(address[address.firstIndex(of: "#")!...])
             settling.insert(place)
-            let script = Browsers.moveScript(bundleID: bundleID, family: family, window: window, tab: tab,
-                                             ifShowing: marker, to: destination)
-            runner.run(script) { [weak self] result in
+            let process = Browsers.Process(bundleID: bundleID, pid: pid)
+            let reader = reader(process)
+            reader.runner.perform({
+                reader.bridge.move(process, family: family, window: window, tab: tab,
+                                   if: { $0.contains(marker) }, to: destination)
+            }) { [weak self] result in
                 guard let self else { return }
                 self.settling.remove(place)
                 if case .failure(let error) = result {
@@ -151,6 +165,22 @@ final class WebBlocker {
         }
     }
 
+    private func reader(_ process: Browsers.Process) -> (runner: ScriptRunner, bridge: BrowserBridge) {
+        if let reader = readers[process] { return reader }
+        let reader = (runner: ScriptRunner(), bridge: BrowserBridge())
+        readers[process] = reader
+        return reader
+    }
+
+    /// Lets the threads of processes that have quit end.
+    private func pruneReaders() {
+        let running = Set(Browsers.readableProcesses())
+        for (process, reader) in readers where !running.contains(process) {
+            reader.runner.finish()
+            readers[process] = nil
+        }
+    }
+
     /// " after 0.6 s" for a tab that was held, for the log.
     private func held(_ place: String) -> String {
         guard let since = heldAt[place] else { return "" }
@@ -163,45 +193,58 @@ final class WebBlocker {
         // the tab showing in each of its windows every three quarters. The
         // others, which may be showing on another display, every three
         // seconds. Every tab of every browser about twice a minute.
+        // The browser in front is the process in front, read by its own
+        // process id: another copy of the same browser can't stand in for it.
         let scope: Browsers.Scope = ticks % 120 == 0 ? .allTabs : ticks % 3 == 0 ? .shownTabs : .frontTab
-        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        if let front, Browsers.readable[front] != nil {
-            check(front, scope: scope)
+        if scope == .allTabs { pruneReaders() }
+        var front: Browsers.Process?
+        if let app = NSWorkspace.shared.frontmostApplication, let bundleID = app.bundleIdentifier,
+           Browsers.readable[bundleID] != nil {
+            let process = Browsers.Process(bundleID: bundleID, pid: app.processIdentifier)
+            front = process
+            check(process, scope: scope, front: true)
         }
         guard ticks % 12 == 0 else { return }
-        for bundleID in Browsers.readable.keys where bundleID != front && Browsers.isRunning(bundleID) {
-            check(bundleID, scope: scope == .allTabs ? .allTabs : .shownTabs)
+        for process in Browsers.readableProcesses() where process != front {
+            check(process, scope: scope == .allTabs ? .allTabs : .shownTabs, front: false)
         }
     }
 
-    private func check(_ bundleID: String, scope: Browsers.Scope) {
+    /// Reads one browser process. `front` says it is the app in front, whose
+    /// front window's tab is where time on a limited site is counted.
+    private func check(_ process: Browsers.Process, scope: Browsers.Scope, front: Bool) {
+        let bundleID = process.bundleID
         guard !DryRun.on, let family = Browsers.readable[bundleID] else { return }
-        guard !inFlight.contains(bundleID) else {
-            if scope == .allTabs { sweepAgain.insert(bundleID) }
+        guard !inFlight.contains(process) else {
+            if scope == .allTabs { sweepAgain.insert(process) }
             return
         }
-        inFlight.insert(bundleID)
-        let source = Browsers.listScript(bundleID: bundleID, family: family, scope: scope)
+        inFlight.insert(process)
         let started = Date()
-        runner.run(source, cacheKey: "\(bundleID)|\(scope)") { [weak self] result in
+        let reader = reader(process)
+        reader.runner.perform({ reader.bridge.list(process, family: family, scope: scope) }) { [weak self] result in
             guard let self else { return }
-            self.inFlight.remove(bundleID)
+            self.inFlight.remove(process)
             guard self.isRunning else { return }
             if scope == .frontTab { self.noteReadTime(Date().timeIntervalSince(started), bundleID: bundleID) }
             defer {
-                if self.sweepAgain.remove(bundleID) != nil { self.check(bundleID, scope: .allTabs) }
+                if self.sweepAgain.remove(process) != nil { self.check(process, scope: .allTabs, front: false) }
             }
             switch result {
             case .success(let output):
                 self.denied.remove(bundleID)
-                self.read(output, bundleID: bundleID, family: family, allTabs: scope == .allTabs)
+                self.read(output, process: process, family: family, allTabs: scope == .allTabs, front: front)
             case .failure(let error):
                 if error.code == ScriptError.notPermitted {
                     if self.denied.insert(bundleID).inserted {
                         Log.write("web: not allowed to read \(bundleID); it will be closed while site rules are on")
                     }
                 } else if error.code != -600, error.code != -609 {
-                    Log.write("web: \(bundleID) error \(error.code): \(error.message)")
+                    let kind = "\(bundleID)|\(error.code)"
+                    if Date().timeIntervalSince(self.errorLogged[kind] ?? .distantPast) > 60 {
+                        self.errorLogged[kind] = Date()
+                        Log.write("web: \(bundleID) (process \(process.pid)) error \(error.code): \(error.message)")
+                    }
                 }
             }
         }
@@ -220,7 +263,8 @@ final class WebBlocker {
         readTimes = []
     }
 
-    private func read(_ output: String, bundleID: String, family: Browsers.Family, allTabs: Bool) {
+    private func read(_ output: String, process: Browsers.Process, family: Browsers.Family, allTabs: Bool, front: Bool) {
+        let bundleID = process.bundleID
         var first = true
         for line in output.split(separator: "\n") {
             let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
@@ -228,10 +272,10 @@ final class WebBlocker {
             let address = String(fields[2])
             // A browser lists its windows front to back, so the first line of
             // a one-tab-per-window reading is the tab the person is looking at.
-            if first, !allTabs { onFrontTab?(bundleID, address) }
+            if first, front, !allTabs { onFrontTab?(bundleID, process.pid, address) }
             first = false
             let destination: String
-            let place = "\(bundleID)|\(window)|\(tab)"
+            let place = "\(bundleID)|\(process.pid)|\(window)|\(tab)"
             // Being sent on by `settle` this moment.
             if settling.contains(place) { continue }
             // Should a browser ever report the holding page without what
@@ -244,6 +288,10 @@ final class WebBlocker {
                 parked[place] = nil
                 heldAt[place] = nil
             }
+            // A tab going back from the holding page must still be on it. One
+            // being blocked or held need only still be on the same site: a
+            // page that keeps rewriting its own address can't slip past.
+            var exact = false
             switch action(for: shown) {
             case .none:
                 continue
@@ -253,7 +301,7 @@ final class WebBlocker {
                 heldAt[place] = nil
             case .hold:
                 // Logged once a tab, not at every look while it waits.
-                if holding.insert("\(bundleID)|\(window)|\(tab)|\(address)").inserted {
+                if holding.insert("\(place)|\(address)").inserted {
                     Log.write("web: holding \(URLComponents(string: address)?.host ?? address) in \(bundleID) until the model has read it")
                     if holding.count > 500 { holding = [] }
                 }
@@ -268,10 +316,18 @@ final class WebBlocker {
                 Log.write("web: released \(URLComponents(string: original)?.host ?? original) in \(bundleID)\(held(place)): the model has read it")
                 destination = original
                 heldAt[place] = nil
+                exact = true
             }
-            let redirect = Browsers.redirectScript(
-                bundleID: bundleID, family: family, window: window, tab: tab, to: destination)
-            runner.run(redirect) { result in
+            // Only if the tab still shows what was judged: one the person
+            // has moved on in since is read again at the next look.
+            let host = URLComponents(string: address)?.host
+            let stillShowing: (String) -> Bool = exact
+                ? { $0 == address }
+                : { $0 == address || URLComponents(string: $0)?.host == host }
+            let reader = reader(process)
+            reader.runner.perform({
+                reader.bridge.move(process, family: family, window: window, tab: tab, if: stillShowing, to: destination)
+            }) { result in
                 if case .failure(let error) = result {
                     Log.write("web: could not replace tab in \(bundleID): \(error.code) \(error.message)")
                 }
@@ -310,8 +366,8 @@ final class WebBlocker {
 
     #if DEBUG
     /// Puts an address through the same judgement a tab gets, with no browser.
-    func debugRead(bundleID: String, address: String) {
-        onFrontTab?(bundleID, address)
+    func debugRead(bundleID: String, pid: pid_t, address: String) {
+        onFrontTab?(bundleID, pid, address)
         let host = URLComponents(string: address)?.host ?? address
         switch action(for: address) {
         case .block(let block):
